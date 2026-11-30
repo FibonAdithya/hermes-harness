@@ -54,8 +54,12 @@ are short enough, step B is dropped.
 - `todo show <id>` prints the full record as text; `--json` prints the record object (all
   fields, so step B's `summary` appears without further change). Unknown id exits 1. Refused
   on a `public_only` wiki with exit 2, like `list`.
-- Readers learn that details moved: the page's generated header note (`_NOTE`) gains
-  "Details: hermes-wiki todo show <id>."
+- Readers learn that details moved: a visible line under the generated header comment says
+  ``Details of an item: `hermes-wiki todo show ID` ``. (Not inside the `_NOTE` HTML comment:
+  Obsidian's reading view hides comments.)
+- Until every client runs step A code, a write from an older client renders details again.
+  Ticks import from either format, so this is cosmetic; the plan's rollout upgrades the
+  laptop, box and droplet.
 
 ## Design, step B
 
