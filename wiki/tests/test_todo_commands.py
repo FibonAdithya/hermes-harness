@@ -414,3 +414,13 @@ def test_show_unmigrated_exits_1(tmp_path):
         todocmds.cmd_show(cfg_for(tmp_path), DryTree(d), "aaaaaa")
     assert e.value.code == 1
     # catches a KeyError/None crash or a silent fallback to todos.md (Review Focus 3)
+
+
+def test_show_marks_rejected_or_expired_suggestion_and_prints_evidence():
+    base = {"at": "2026-11-18", "reason": "PR merged", "evidence": "pr a/b#3 merged"}
+    live = todocmds.format_record(rec("aaaaaa", "suggested", suggestion=dict(base)))
+    assert "pr a/b#3 merged" in live and "rejected" not in live and "expired" not in live
+    rej = todocmds.format_record(rec("aaaaaa", suggestion=dict(base, rejected=True)))
+    exp = todocmds.format_record(rec("bbbbbb", suggestion=dict(base, expired=True)))
+    assert "(rejected)" in rej and "(expired)" in exp
+    # catches a refused suggestion on an open item printed as if it were current (final review)

@@ -218,7 +218,11 @@ def format_record(r: Record) -> str:
     lines = [f"id: {r.id}", f"title: {r.title}", f"project: {r.project}",
              f"created: {r.created}", f"source: {r.source}", f"status: {r.status}"]
     if r.suggestion:
-        lines.append(f"suggestion: {r.suggestion.get('at', '')}: {r.suggestion.get('reason', '')}")
+        s = r.suggestion
+        refused = " (rejected)" if s.get("rejected") else " (expired)" if s.get("expired") else ""
+        lines.append(f"suggestion{refused}: {s.get('at', '')}: {s.get('reason', '')}")
+        if s.get("evidence"):
+            lines.append(f"evidence: {s['evidence']}")
     if r.closed:
         c = r.closed
         lines.append(f"closed: {c.get('at', '')} by {c.get('by', '')}: {c.get('reason', '')}")
