@@ -233,5 +233,6 @@ def format_record(r: Record) -> str:
         lines.append("checks:")
         for c in r.done_when:
             kind = "pr" if "pr" in c else "issue"
-            lines.append(f"  - {kind}:{c.get(kind, '')}")
+            state = f" ({c['state']})" if c.get("state") else ""
+            lines.append(f"  - {kind}:{c.get(kind, '')}{state}")
     return "\n".join(lines) + "\n"

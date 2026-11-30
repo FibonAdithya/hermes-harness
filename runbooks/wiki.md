@@ -287,8 +287,8 @@ last), and `## Recently done` (items closed fewer than 7 days ago). Each item is
 `- [ ] TITLE (PROJECT, DATE, id XXXXXX)` elsewhere. Items in "Probably done,
 confirm" and "Recently done" have one indented line with the curator's or the
 closer's reason. Details are not on the page; `hermes-wiki todo show ID` prints
-them. A visible line under the header says so. A hidden comment on the page carries the sha256 of the jsonl it was
-generated from.
+them. A visible line under the header says so. A hidden comment on the page
+carries the sha256 of the jsonl it was generated from.
 
 **Commands.** All take `--config PATH`. Item text must not contain a secret
 (any secret-scan hit refuses it), and input is validated before any GitHub call.

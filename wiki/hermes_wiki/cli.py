@@ -267,7 +267,7 @@ def _cmd_todo(args, cfg) -> int:
 
 
 def _add_todo(sub) -> None:
-    p = sub.add_parser("todo", help="add, edit, tick or list agent follow-ups (agent-todos in the wiki repo)")
+    p = sub.add_parser("todo", help="add, edit, tick, list or show agent follow-ups (agent-todos in the wiki repo)")
     p.set_defaults(func=_cmd_todo)
     tsub = p.add_subparsers(dest="todo_cmd", required=True)
     a = tsub.add_parser("add", help="add an item; prints its id")

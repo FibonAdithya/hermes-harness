@@ -378,6 +378,14 @@ def test_show_returns_record_and_format_has_everything(tmp_path):
     # catches a show that prints only the title, or returns the wrong record
 
 
+def test_show_text_keeps_check_state():
+    with_state = rec("aaaaaa", done_when=[{"pr": "a/b#3", "state": "merged"}])
+    without = rec("bbbbbb", done_when=[{"issue": "a/b#4"}])
+    assert "  - pr:a/b#3 (merged)\n" in todocmds.format_record(with_state)
+    assert "  - issue:a/b#4\n" in todocmds.format_record(without)
+    # catches the text output dropping a check's state (it is in --json)
+
+
 def test_show_prints_suggestion_and_close_reasons(tmp_path):
     s = rec("aaaaaa", "suggested", suggestion={"at": "2026-11-18", "reason": "PR merged", "evidence": "e"})
     d = rec("bbbbbb", "done", closed={"at": "2026-11-17", "by": "agent", "reason": "shipped it"})
