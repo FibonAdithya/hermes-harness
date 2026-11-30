@@ -363,3 +363,54 @@ def test_unmigrated_list_uses_old_path(tmp_path):
         "# Todos\n\n", "# Todos\n\n## Agent follow-ups\n- [ ] One (2026-11-12, claude-box, id 111111)\n\n", 1)
     out = todocmds.cmd_list(cfg_for(tmp_path), Unmigrated(), False, False, None, run=Run(gh=_gh([], todos)))
     assert any(r.title == "One" and r.id == "111111" and r.status == "open" for r in out)  # catches list failing before migration
+
+
+def test_show_returns_record_and_format_has_everything(tmp_path):
+    r = Record(id="aaaaaa", title="Fix it", details=["d one", "d two"], project="chain",
+               created="2026-11-10", source="claude-box",
+               done_when=[{"pr": "a/b#3", "state": "merged"}])
+    tree, _ = seed(tmp_path, [r, rec("bbbbbb")])
+    got = todocmds.cmd_show(cfg_for(tmp_path), tree, "aaaaaa")
+    assert got == r
+    text = todocmds.format_record(got)
+    for want in ("aaaaaa", "Fix it", "chain", "2026-11-10", "open", "d one", "d two", "pr:a/b#3"):
+        assert want in text
+    # catches a show that prints only the title, or returns the wrong record
+
+
+def test_show_prints_suggestion_and_close_reasons(tmp_path):
+    s = rec("aaaaaa", "suggested", suggestion={"at": "2026-11-18", "reason": "PR merged", "evidence": "e"})
+    d = rec("bbbbbb", "done", closed={"at": "2026-11-17", "by": "agent", "reason": "shipped it"})
+    assert "PR merged" in todocmds.format_record(s) and "2026-11-18" in todocmds.format_record(s)
+    t = todocmds.format_record(d)
+    assert "shipped it" in t and "agent" in t and "2026-11-17" in t
+    # catches dropping suggestion/closed from the text (Review Focus 2)
+
+
+def test_show_unknown_or_near_miss_id_exits_1(tmp_path):
+    tree, _ = seed(tmp_path, [rec("abc123")])
+    for bad in ("ffffff", "ABC123", "abc12"):
+        with pytest.raises(TodoError, match=f"no item with id {bad}") as e:
+            todocmds.cmd_show(cfg_for(tmp_path), tree, bad)
+        assert e.value.code == 1
+    # catches case-insensitive or prefix matching (Review Focus 4)
+
+
+def test_show_refused_on_public_only_without_gh_call(tmp_path):
+    class NoTree:
+        def head(self):
+            raise AssertionError("tree read on a public_only wiki")
+    with pytest.raises(TodoError) as e:
+        todocmds.cmd_show(cfg_for(tmp_path, public_only=True), NoTree(), "aaaaaa")
+    assert e.value.code == 2
+    # catches checking public_only after reading the tree (leaks private items to the box)
+
+
+def test_show_unmigrated_exits_1(tmp_path):
+    d = tmp_path / "dry"
+    d.mkdir()
+    (d / "todos.md").write_text("# Todos\n", encoding="utf-8")
+    with pytest.raises(TodoError, match="todo migrate first") as e:
+        todocmds.cmd_show(cfg_for(tmp_path), DryTree(d), "aaaaaa")
+    assert e.value.code == 1
+    # catches a KeyError/None crash or a silent fallback to todos.md (Review Focus 3)

@@ -217,3 +217,25 @@ def test_tree_gh_config_dir_unset_keeps_gh_config_dir(env, monkeypatch, tmp_path
     cli.main(["todo", "--config", str(conf), "list"])
     assert log.read_text().splitlines()[0] == "/read-token"
     # catches: a default that points every machine at a second credential it doesn't have
+
+
+def test_show_text_json_unknown(env, migrated, capsys):
+    conf = str(env.conf())
+    assert cli.main(["todo", "add", "Show me", "--detail", "hidden detail", "--config", conf]) == 0
+    i = capsys.readouterr().out.strip()
+    assert cli.main(["todo", "show", i, "--config", conf]) == 0
+    out = capsys.readouterr().out
+    assert "Show me" in out and "hidden detail" in out
+    assert cli.main(["todo", "show", i, "--json", "--config", conf]) == 0
+    obj = json.loads(capsys.readouterr().out)
+    assert obj["id"] == i and obj["details"] == ["hidden detail"]
+    assert cli.main(["todo", "show", "ffffff", "--config", conf]) == 1
+    assert "no item with id ffffff" in capsys.readouterr().err
+    # catches the subcommand not wired, --json ignored, or the error code swallowed
+
+
+def test_public_only_show_exit2_no_gh_call(env, monkeypatch, capsys):
+    monkeypatch.delenv("HERMES_WIKI_DRY_PUBLISH", raising=False)
+    assert cli.main(["todo", "show", "aaaaaa", "--config", str(env.conf(public_only=True))]) == 2
+    assert not env.gh_log.exists()
+    # catches the CLI reading GitHub before cmd_show's public_only check

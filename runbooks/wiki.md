@@ -321,6 +321,9 @@ generated from.
 - `hermes-wiki todo list [--all] [--json] [--project NAME]` prints
   `ID TITLE` for open items, with ` [suggested]` or ` [done]` after the id.
   `--all` includes done items. `--json` prints one record per line.
+- `hermes-wiki todo show ID [--json]` prints one item in full: fields, details,
+  checks, and the close or suggestion reason. `--json` prints the record as one
+  JSON object. Unknown id exits 1; refused (exit 2) on a `public_only` wiki.
 - `hermes-wiki todo migrate` is a one-off, see "Migration".
 - `hermes-wiki todo nightly --suggestions PATH --evidence PATH --state PATH` is
   the droplet job's command, see "Nightly job".
@@ -335,8 +338,8 @@ not retried: the error names the item id, and the write may or may not have
 landed. Run `hermes-wiki todo list --all` on the laptop and look for that id
 before adding the item again.
 
-**Box (`public_only`).** `list` (with or without `--json`), `migrate` and
-`nightly` are refused with exit 2 and make no GitHub call. The other commands
+**Box (`public_only`).** `list` (with or without `--json`), `show`, `migrate`
+and `nightly` are refused with exit 2 and make no GitHub call. The other commands
 run, but print only ids and error messages, never file content, and write no
 progress log.
 
