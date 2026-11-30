@@ -72,7 +72,8 @@ def test_ticks_roundtrip():
     assert ticks(page) == {"111111": False, "333333": False, "222222": True}
     assert "  - Looks done: merged (curator, 2026-11-18)" in page
     assert "  - Closed " in page and " by owner: ticked" in page
-    assert "- [ ] t (2026-11-10, id 111111)\n  - a detail\n" in page
+    assert "- [ ] t (2026-11-10, id 111111)\n" in page
+    assert "a detail" not in page
     # catches parser/renderer format drift
 
 
@@ -89,6 +90,8 @@ def test_render_empty_store():
     assert meta == {"type": "log", "tags": ["people"]}
     assert schema.is_private(meta, allowed_tags={"people"}) is True
     assert ticks(page) == {}
+    assert "Details of an item: `hermes-wiki todo show ID`" in page
+    assert headings(page) == []
     # catches max() of an empty sequence
 
 
@@ -149,3 +152,38 @@ def test_owner_actions_section_after_recently_done():
             "## alpha\n- [x] b (2026-11-01, id 222222)\n")
     assert owner_actions(page) == ({"222222"}, {"111111"})
     # catches the Recently done flag sticking past the next heading
+
+
+def test_item_renders_one_line_without_details():
+    page = render([rec("111111", details=["first d", "second d", "third d"])], TODAY)
+    item_lines = [ln for ln in page.splitlines() if ln.startswith(("- [", "  - "))]
+    assert item_lines == ["- [ ] t (2026-11-10, id 111111)"]
+    assert not any(d in page for d in ("first d", "second d", "third d"))
+    # catches details still printed (mutation: restore lines.extend(... r.details))
+
+
+def test_lead_lines_kept_for_suggested_and_recent():
+    sugg = rec("333333", status="suggested", details=["hidden"],
+               suggestion={"at": "2026-11-18", "reason": "merged", "evidence": "pr"})
+    page = render([sugg, done("222222", 1, details=["hidden"])], TODAY)
+    assert "- [ ] t (alpha, 2026-11-10, id 333333)\n  - Looks done: merged (curator, 2026-11-18)\n" in page
+    assert "- [x] t (alpha, 2026-11-10, id 222222)\n  - Closed " in page
+    assert "hidden" not in page
+    # catches the lead line dropped along with the details (mutation: delete the `if lead` branch)
+
+
+def test_hint_line_visible_after_header():
+    page = render([rec("111111")], TODAY)
+    _, body = parse(page)
+    assert "\nDetails of an item: `hermes-wiki todo show ID`\n" in "\n" + body
+    assert not any(ln.startswith("<!--") and "todo show" in ln for ln in body.splitlines())
+    # catches the hint missing or placed inside the hidden HTML comment
+
+
+def test_owner_actions_on_old_format_page_with_detail_lines():
+    page = ("## alpha\n- [x] a (2026-11-01, id 111111)\n  - a detail\n"
+            "  - - [ ] fake (2026-11-01, id 222222)\n- [ ] b (2026-11-01, id 222222)\n"
+            "## Recently done\n- [ ] c (alpha, 2026-11-01, id 333333)\n"
+            "  - Closed 2026-11-01 by owner: ticked\n  - - [x] fake (2026-11-01, id 333333)\n")
+    assert owner_actions(page) == ({"111111"}, {"333333"})
+    # catches an unanchored regex reading an old client's detail lookalike as an item (Review Focus 1)

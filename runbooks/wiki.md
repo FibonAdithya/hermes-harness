@@ -284,8 +284,10 @@ The page groups items as: `## Probably done, confirm` (suggested items), one
 `## PROJECT` heading per project with open items (alphabetical, `unsorted`
 last), and `## Recently done` (items closed fewer than 7 days ago). Each item is
 `- [ ] TITLE (DATE, id XXXXXX)` in a project group and
-`- [ ] TITLE (PROJECT, DATE, id XXXXXX)` elsewhere, with its details indented
-two spaces. A hidden comment on the page carries the sha256 of the jsonl it was
+`- [ ] TITLE (PROJECT, DATE, id XXXXXX)` elsewhere. Items in "Probably done,
+confirm" and "Recently done" have one indented line with the curator's or the
+closer's reason. Details are not on the page; `hermes-wiki todo show ID` prints
+them. A visible line under the header says so. A hidden comment on the page carries the sha256 of the jsonl it was
 generated from.
 
 **Commands.** All take `--config PATH`. Item text must not contain a secret
