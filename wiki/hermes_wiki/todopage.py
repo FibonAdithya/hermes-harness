@@ -12,6 +12,7 @@ _TICK = re.compile(r"^- \[([ xX])\] .* id ([0-9a-f]{6})\)[ \t]*\r?$", re.MULTILI
 _MARKER = re.compile(r"^<!-- data: ([0-9a-f]{64}) -->$", re.MULTILINE)
 _NOTE = ("<!-- Generated from agent-todos.jsonl by hermes-wiki todo. "
          "Tick boxes here; other edits are lost. -->")
+_HINT = "Details of an item: `hermes-wiki todo show ID`"
 
 
 def _newest_first(records: list[Record]) -> list[Record]:
@@ -34,7 +35,6 @@ def _item(r: Record, box: str, with_project: bool, lead: str | None) -> list[str
     lines = [f"- [{box}] {r.title} ({head}, id {r.id})"]
     if lead:
         lines.append(f"  - {lead}")
-    lines.extend(f"  - {d}" for d in r.details)
     return lines
 
 
@@ -44,7 +44,7 @@ def render(records: list[Record], today: date) -> str:
     if latest:
         meta["updated"] = latest
     sha = hashlib.sha256(dumps(records).encode("utf-8")).hexdigest()
-    head = frontmatter.dump(meta, f"<!-- data: {sha} -->\n{_NOTE}\n")
+    head = frontmatter.dump(meta, f"<!-- data: {sha} -->\n{_NOTE}\n{_HINT}\n")
 
     groups: list[list[str]] = []
     suggested = _newest_first([r for r in records if r.status == "suggested"])

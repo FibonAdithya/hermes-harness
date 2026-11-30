@@ -284,9 +284,11 @@ The page groups items as: `## Probably done, confirm` (suggested items), one
 `## PROJECT` heading per project with open items (alphabetical, `unsorted`
 last), and `## Recently done` (items closed fewer than 7 days ago). Each item is
 `- [ ] TITLE (DATE, id XXXXXX)` in a project group and
-`- [ ] TITLE (PROJECT, DATE, id XXXXXX)` elsewhere, with its details indented
-two spaces. A hidden comment on the page carries the sha256 of the jsonl it was
-generated from.
+`- [ ] TITLE (PROJECT, DATE, id XXXXXX)` elsewhere. Items in "Probably done,
+confirm" and "Recently done" have one indented line with the curator's or the
+closer's reason. Details are not on the page; `hermes-wiki todo show ID` prints
+them. A visible line under the header says so. A hidden comment on the page
+carries the sha256 of the jsonl it was generated from.
 
 **Commands.** All take `--config PATH`. Item text must not contain a secret
 (any secret-scan hit refuses it), and input is validated before any GitHub call.
@@ -319,6 +321,9 @@ generated from.
 - `hermes-wiki todo list [--all] [--json] [--project NAME]` prints
   `ID TITLE` for open items, with ` [suggested]` or ` [done]` after the id.
   `--all` includes done items. `--json` prints one record per line.
+- `hermes-wiki todo show ID [--json]` prints one item in full: fields, details,
+  checks, and the close or suggestion reason. `--json` prints the record as one
+  JSON object. Unknown id exits 1; refused (exit 2) on a `public_only` wiki.
 - `hermes-wiki todo migrate` is a one-off, see "Migration".
 - `hermes-wiki todo nightly --suggestions PATH --evidence PATH --state PATH` is
   the droplet job's command, see "Nightly job".
@@ -333,8 +338,8 @@ not retried: the error names the item id, and the write may or may not have
 landed. Run `hermes-wiki todo list --all` on the laptop and look for that id
 before adding the item again.
 
-**Box (`public_only`).** `list` (with or without `--json`), `migrate` and
-`nightly` are refused with exit 2 and make no GitHub call. The other commands
+**Box (`public_only`).** `list` (with or without `--json`), `show`, `migrate`
+and `nightly` are refused with exit 2 and make no GitHub call. The other commands
 run, but print only ids and error messages, never file content, and write no
 progress log.
 

@@ -199,3 +199,40 @@ def cmd_list(cfg: WikiConfig, tree, include_done: bool, as_json: bool,
         records = loads(text)
     return [r for r in records
             if (include_done or r.status != "done") and (project is None or text is None or r.project == project)]
+
+
+def cmd_show(cfg: WikiConfig, tree, item_id: str) -> Record:
+    if cfg.public_only:
+        raise TodoError("todo show is not available on a public_only wiki", code=2)
+    try:
+        _, files = tree.head()
+    except StoreError as e:
+        raise TodoError(f"GitHub: {e}") from None
+    text = files.get(JSONL)
+    if text is None:
+        raise TodoError(MIGRATE_FIRST, 1)
+    return _find(loads(text), item_id)
+
+
+def format_record(r: Record) -> str:
+    lines = [f"id: {r.id}", f"title: {r.title}", f"project: {r.project}",
+             f"created: {r.created}", f"source: {r.source}", f"status: {r.status}"]
+    if r.suggestion:
+        s = r.suggestion
+        refused = " (rejected)" if s.get("rejected") else " (expired)" if s.get("expired") else ""
+        lines.append(f"suggestion{refused}: {s.get('at', '')}: {s.get('reason', '')}")
+        if s.get("evidence"):
+            lines.append(f"evidence: {s['evidence']}")
+    if r.closed:
+        c = r.closed
+        lines.append(f"closed: {c.get('at', '')} by {c.get('by', '')}: {c.get('reason', '')}")
+    if r.details:
+        lines.append("details:")
+        lines += [f"  - {d}" for d in r.details]
+    if r.done_when:
+        lines.append("checks:")
+        for c in r.done_when:
+            kind = "pr" if "pr" in c else "issue"
+            state = f" ({c['state']})" if c.get("state") else ""
+            lines.append(f"  - {kind}:{c.get(kind, '')}{state}")
+    return "\n".join(lines) + "\n"

@@ -243,6 +243,12 @@ def _cmd_todo(args, cfg) -> int:
             except todostore.NotMigrated:
                 raise todos.TodoError(todocmds.MIGRATE_FIRST, 1) from None
             print(json.dumps(summary, sort_keys=True))
+        elif args.todo_cmd == "show":
+            r = todocmds.cmd_show(cfg, tree, args.id)
+            if args.json:
+                print(json.dumps(asdict(r), sort_keys=True, ensure_ascii=False))
+            else:
+                print(todocmds.format_record(r), end="")
         else:
             for r in todocmds.cmd_list(cfg, tree, args.all, args.json, args.project, run=run):
                 if args.json:
@@ -261,7 +267,7 @@ def _cmd_todo(args, cfg) -> int:
 
 
 def _add_todo(sub) -> None:
-    p = sub.add_parser("todo", help="add, edit, tick or list agent follow-ups (agent-todos in the wiki repo)")
+    p = sub.add_parser("todo", help="add, edit, tick, list or show agent follow-ups (agent-todos in the wiki repo)")
     p.set_defaults(func=_cmd_todo)
     tsub = p.add_subparsers(dest="todo_cmd", required=True)
     a = tsub.add_parser("add", help="add an item; prints its id")
@@ -298,7 +304,10 @@ def _add_todo(sub) -> None:
     ls.add_argument("--all", action="store_true")
     ls.add_argument("--json", action="store_true", help="one JSON record per line")
     ls.add_argument("--project", help="only items of this project")
-    for child in (a, d, e, r, ro, ls, mg, nt):
+    sh = tsub.add_parser("show", help="print one item in full")
+    sh.add_argument("id")
+    sh.add_argument("--json", action="store_true", help="the record as one JSON object")
+    for child in (a, d, e, r, ro, ls, mg, nt, sh):
         child.add_argument("--config", default=argparse.SUPPRESS, help="config file path")
 
 
