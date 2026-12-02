@@ -186,11 +186,18 @@ def test_question_300_chars_loads():
     {"question": "q" * 301, "by": "a", "at": "2026-12-02"}, {"question": 5, "by": "a", "at": "2026-12-02"},
     {"question": "q", "by": "", "at": "2026-12-02"}, {"question": "q", "by": "b" * 41, "at": "2026-12-02"},
     {"question": "q", "by": "a", "at": "12/02"}, {"question": "q", "by": "a"},
+    {"question": "q", "by": "a", "at": "2026-13-45"},
     {"question": "q", "by": "a", "at": "2026-12-02", "extra": 1}])
 def test_bad_needs_owner_rejected(bad):
     with pytest.raises(TodoError, match="needs_owner"):
         tr.loads(json.dumps({**BASE, "needs_owner": bad}) + "\n")
     # each case catches deleting one shape rule
+
+
+def test_by_40_chars_loads():
+    [r] = tr.loads(json.dumps({**BASE, "needs_owner": {**GOOD, "by": "b" * 40}}) + "\n")
+    assert len(r.needs_owner["by"]) == 40
+    # catches: `< 40` instead of `<= 40` for the by limit
 
 
 def test_needs_owner_dropped_on_done_kept_on_suggested():

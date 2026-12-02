@@ -16,5 +16,7 @@ def test_briefing_reads_pr_digest():
         "do not re-rate",
         "updated",
         "not today",
+        "Night runner:",
+        "No open PRs",
     ):
         assert needle in text, needle
