@@ -279,3 +279,15 @@ def test_pr_marker_in_needs_you_but_not_in_probably_or_recently_done():
     lines = {ln.rsplit("id ", 1)[1][:6]: ln for ln in page.splitlines() if ln.startswith("- [")}
     assert "PR o/r#7" in lines["111111"]
     assert "PR " not in lines["aaaaaa"] and "PR " not in lines["bbbbbb"]
+
+
+def test_updated_includes_needs_owner_date():
+    meta, _ = parse(render([rec("111111", created="2026-11-10", needs_owner=NEEDS)], TODAY))
+    assert meta["updated"] == "2026-12-02"
+    # catches setting the flag changing the page without moving updated
+
+
+def test_updated_ignores_needs_owner_on_done_item():
+    meta, _ = parse(render([done("111111", 1, created="2026-11-10", needs_owner=NEEDS)], TODAY))
+    assert meta["updated"] == "2026-11-18"
+    # catches a done item's in-memory flag moving updated past what a re-render from the store gives

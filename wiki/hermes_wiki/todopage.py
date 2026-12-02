@@ -24,7 +24,9 @@ def _latest_date(records: list[Record]) -> str | None:
     dates = []
     for r in records:
         dates.append(r.created)
-        for d in (r.closed, r.suggestion):
+        # needs_owner on a done item is dropped when stored, so it must not move the date
+        flag = r.needs_owner if r.status != "done" else None
+        for d in (r.closed, r.suggestion, flag):
             if d and d.get("at"):
                 dates.append(d["at"])
     return max(dates) if dates else None
