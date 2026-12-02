@@ -58,6 +58,8 @@ hermes cron edit 3bc4e11d29b1 --script already-read-3bc4e11d29b1.py --prompt "$(
 hermes cron edit cc68e24f21cd --script already-read-cc68e24f21cd.py --prompt "$(cat droplet/prompts/calendar-sync.md)"
 ```
 
+The briefing prompt also reads `/root/hermes-wiki/pr-digest.md`, which the night runner writes on tig-adi (research-assistant `ra pr-digest`).
+
 Expected: each script prints one line, `Already-read emails for cron job <id>:
 N message ids ...` (2026-11-11: 122 for the briefing, 53 for calendar sync).
 `~/prompt-<id>.before-already-read.txt` is the rollback copy; the step never
