@@ -63,9 +63,16 @@ The briefing prompt also reads `/root/hermes-wiki/pr-digest.md`, which the night
 `--prompt` replaces the live prompt wholesale. That deletes any
 `--- tuner notes (written by hermes-tuner; replaced on each edit) ---` ...
 `--- end tuner notes ---` block the tuner appended (see `runbooks/tuner.md`,
-"Harm checks and the tuner notes block"). Before the `hermes cron edit`, diff
-the live prompt (the `.before` backup the step above writes) against the repo
-file, and carry any tuner-notes block over into the new prompt.
+"Harm checks and the tuner notes block"). Before the `hermes cron edit`, read the
+live prompt from `~/.hermes/cron/jobs.json` into a fresh file (the backup above
+is the pre-already-read prompt and may not hold the tuner's notes):
+
+```bash
+python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); jobs=d.get("jobs", d) if isinstance(d, dict) else d; sys.stdout.write(next(j["prompt"] for j in jobs if j["id"] == sys.argv[2]))' ~/.hermes/cron/jobs.json 3bc4e11d29b1 > ~/prompt-3bc4e11d29b1.live.txt
+diff ~/prompt-3bc4e11d29b1.live.txt droplet/prompts/morning-briefing.md
+```
+
+Carry any tuner-notes block in the diff over into the new prompt.
 
 Expected: each script prints one line, `Already-read emails for cron job <id>:
 N message ids ...` (2026-11-11: 122 for the briefing, 53 for calendar sync).
