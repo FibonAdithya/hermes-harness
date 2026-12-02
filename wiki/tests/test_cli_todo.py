@@ -251,3 +251,22 @@ def test_show_and_list_json_omit_unset_needs_owner(env, migrated, capsys):
     lines = capsys.readouterr().out.strip().splitlines()
     assert lines and all("needs_owner" not in json.loads(x) for x in lines)
     # catches: cli still using asdict
+
+
+def test_cli_needs_owner_flags(env, migrated, capsys):
+    conf = str(env.conf())
+    assert cli.main(["todo", "add", "T", "--project", "x", "--config", conf]) == 0
+    i = capsys.readouterr().out.strip()
+    assert cli.main(["todo", "edit", i, "--needs-owner", "Which seed?", "--config", conf]) == 0
+    assert _recs(migrated)[0].needs_owner["question"] == "Which seed?"
+    assert cli.main(["todo", "show", i, "--config", conf]) == 0
+    assert "needs owner: " in capsys.readouterr().out
+    assert cli.main(["todo", "edit", i, "--clear-needs-owner", "--config", conf]) == 0
+    assert _recs(migrated)[0].needs_owner is None  # catches flags parsed but not passed
+
+
+def test_cli_needs_owner_flags_mutually_exclusive(env, migrated, capsys):
+    with pytest.raises(SystemExit) as e:
+        cli.main(["todo", "edit", "abc123", "--needs-owner", "x", "--clear-needs-owner",
+                  "--config", str(env.conf())])
+    assert e.value.code == 2

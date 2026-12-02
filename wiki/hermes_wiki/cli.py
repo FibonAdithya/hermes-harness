@@ -210,7 +210,8 @@ def _cmd_todo(args, cfg) -> int:
         elif args.todo_cmd == "edit":
             todocmds.cmd_edit(cfg, tree, args.id, args.title, args.add_detail, args.project,
                               args.done_when, clear_done_when=args.clear_done_when,
-                              clear_details=args.clear_details, **common)
+                              clear_details=args.clear_details, needs_owner=args.needs_owner,
+                              clear_needs_owner=args.clear_needs_owner, **common)
         elif args.todo_cmd == "rm":
             todocmds.cmd_rm(cfg, tree, args.id, **common)
         elif args.todo_cmd == "reopen":
@@ -290,6 +291,10 @@ def _add_todo(sub) -> None:
                    help="remove every check first (then --done-when adds the new ones)")
     e.add_argument("--clear-details", action="store_true",
                    help="remove every detail line first (then --add-detail adds the new ones)")
+    no = e.add_mutually_exclusive_group()
+    no.add_argument("--needs-owner", metavar="TEXT",
+                    help="flag an open item as waiting on the owner, with the question to answer")
+    no.add_argument("--clear-needs-owner", action="store_true", help="remove the needs-owner flag")
     r = tsub.add_parser("rm", help="remove an item")
     r.add_argument("id")
     ro = tsub.add_parser("reopen", help="reopen a done item or reject a suggestion")
