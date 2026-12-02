@@ -239,3 +239,15 @@ def test_public_only_show_exit2_no_gh_call(env, monkeypatch, capsys):
     assert cli.main(["todo", "show", "aaaaaa", "--config", str(env.conf(public_only=True))]) == 2
     assert not env.gh_log.exists()
     # catches the CLI reading GitHub before cmd_show's public_only check
+
+
+def test_show_and_list_json_omit_unset_needs_owner(env, migrated, capsys):
+    conf = str(env.conf())
+    assert cli.main(["todo", "add", "Plain", "--config", conf]) == 0
+    i = capsys.readouterr().out.strip()
+    assert cli.main(["todo", "show", i, "--json", "--config", conf]) == 0
+    assert "needs_owner" not in json.loads(capsys.readouterr().out)
+    assert cli.main(["todo", "list", "--json", "--config", conf]) == 0
+    lines = capsys.readouterr().out.strip().splitlines()
+    assert lines and all("needs_owner" not in json.loads(x) for x in lines)
+    # catches: cli still using asdict

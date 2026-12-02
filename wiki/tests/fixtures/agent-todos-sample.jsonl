@@ -1,0 +1,3 @@
+{"closed": null, "created": "2026-11-19", "details": ["d"], "done_when": [{"pr": "a/b#1", "state": "open"}], "id": "aaaaaa", "project": "chain", "source": "claude-box", "status": "open", "suggestion": null, "title": "taaaaaa"}
+{"closed": null, "created": "2026-11-19", "details": ["d"], "done_when": [], "id": "bbbbbb", "project": "chain", "source": "claude-box", "status": "suggested", "suggestion": {"at": "2026-11-20"}, "title": "tbbbbbb"}
+{"closed": {"at": "2026-11-21", "by": "owner"}, "created": "2026-11-19", "details": ["d"], "done_when": [], "id": "cccccc", "project": "chain", "source": "claude-box", "status": "done", "suggestion": null, "title": "café"}

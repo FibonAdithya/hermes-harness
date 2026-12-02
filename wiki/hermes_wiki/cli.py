@@ -187,10 +187,9 @@ def _add_seed(sub) -> None:
 def _cmd_todo(args, cfg) -> int:
     import json
     import secrets
-    from dataclasses import asdict
     from datetime import datetime, timezone
 
-    from . import todocmds, todomigrate, todos
+    from . import todocmds, todomigrate, todorecords, todos
 
     run, sleep = subprocess.run, time.sleep
     now = datetime.now(timezone.utc)
@@ -246,13 +245,13 @@ def _cmd_todo(args, cfg) -> int:
         elif args.todo_cmd == "show":
             r = todocmds.cmd_show(cfg, tree, args.id)
             if args.json:
-                print(json.dumps(asdict(r), sort_keys=True, ensure_ascii=False))
+                print(json.dumps(todorecords.record_dict(r), sort_keys=True, ensure_ascii=False))
             else:
                 print(todocmds.format_record(r), end="")
         else:
             for r in todocmds.cmd_list(cfg, tree, args.all, args.json, args.project, run=run):
                 if args.json:
-                    print(json.dumps(asdict(r), sort_keys=True, ensure_ascii=False))
+                    print(json.dumps(todorecords.record_dict(r), sort_keys=True, ensure_ascii=False))
                 else:
                     tag = {"suggested": " [suggested]", "done": " [done]"}.get(r.status, "")
                     print(f"{r.id}{tag} {r.title}")
