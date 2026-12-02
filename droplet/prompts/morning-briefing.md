@@ -2,6 +2,13 @@ Good morning briefing — deliver concisely.
 
 0) NOTES FOR TODAY: Read /root/hermes-wiki/briefing-notes.md. If it has content, surface it first under a "📌 Saved for today" heading (reproduce the content, don't summarize away specifics), then clear the file (write empty string) so it doesn't repeat tomorrow. If the file is empty or missing, skip silently.
 
+0b) OPEN PRS: Read /root/hermes-wiki/pr-digest.md. Do not clear or edit it.
+   - If the file is missing, write one line: "PR digest missing". Then go to step 1.
+   - If the `updated:` date in its frontmatter is not today, write "PR digest is stale (from <date>)" and still show the digest below.
+   - First reproduce the line that starts with "Night runner:" exactly as written. If there is no line starting "Night runner:", skip that line and do not write one yourself.
+   - Then show a table with columns `Repo#N | What it does | Criticality | Age`, one row per PR, in the order of the file. Copy each value from the file: do not re-rate or reword the criticality.
+   - If the digest has no PR rows, write "No open PRs" instead of a table.
+
 1) CALENDAR: Use get_events to list today's calendar events. Summarize in a table.
 
 2) INBOX TRIAGE: Use search_gmail_messages with include_headers set to true to get the 20 most recent inbox messages. The "Script Output" section above lists the message IDs this job already read and triaged on earlier days.

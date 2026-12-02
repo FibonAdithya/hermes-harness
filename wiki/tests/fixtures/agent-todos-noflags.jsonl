@@ -1,0 +1,7 @@
+{"closed": null, "created": "2026-11-15", "details": [], "done_when": [], "id": "111111", "project": "alpha", "source": "agent", "status": "open", "suggestion": null, "title": "Newest alpha"}
+{"closed": null, "created": "2026-11-10", "details": ["a detail"], "done_when": [], "id": "222222", "project": "alpha", "source": "agent", "status": "open", "suggestion": null, "title": "Older alpha"}
+{"closed": null, "created": "2026-11-11", "details": [], "done_when": [{"issue": "o/r#4", "state": "closed"}], "id": "333333", "project": "zeta", "source": "agent", "status": "open", "suggestion": null, "title": "Zeta thing"}
+{"closed": null, "created": "2026-11-09", "details": [], "done_when": [], "id": "444444", "project": "unsorted", "source": "agent", "status": "open", "suggestion": null, "title": "Loose end"}
+{"closed": null, "created": "2026-11-12", "details": [], "done_when": [], "id": "aaaaaa", "project": "alpha", "source": "agent", "status": "suggested", "suggestion": {"at": "2026-11-18", "evidence": "pr 3", "reason": "merged"}, "title": "Confirm me"}
+{"closed": {"at": "2026-11-17", "by": "owner", "reason": "ticked"}, "created": "2026-11-01", "details": [], "done_when": [], "id": "bbbbbb", "project": "alpha", "source": "agent", "status": "done", "suggestion": null, "title": "Closed lately"}
+{"closed": {"at": "2026-11-01", "by": "owner", "reason": "ticked"}, "created": "2026-10-01", "details": [], "done_when": [], "id": "cccccc", "project": "alpha", "source": "agent", "status": "done", "suggestion": null, "title": "Closed long ago"}

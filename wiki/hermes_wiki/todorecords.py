@@ -29,6 +29,34 @@ class Record:
     done_when: list[dict] = field(default_factory=list)
     closed: dict | None = None
     suggestion: dict | None = None
+    needs_owner: dict | None = None
+
+
+NEEDS_OWNER_Q_MAX = 300
+NEEDS_OWNER_BY_MAX = 40
+_DAY = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}")
+
+
+def check_needs_owner(obj) -> list[str]:
+    """Shape rules for needs_owner; the one place they live. None is valid (unset)."""
+    if obj is None:
+        return []
+    if not isinstance(obj, dict):
+        return ["needs_owner must be an object or null"]
+    errors: list[str] = []
+    extra = set(obj) - {"question", "by", "at"}
+    if extra:
+        errors.append(f"needs_owner has unknown key {sorted(extra)[0]}")
+    q = obj.get("question")
+    if not isinstance(q, str) or not 1 <= len(q.strip()) <= NEEDS_OWNER_Q_MAX:
+        errors.append(f"needs_owner.question must be a string of 1-{NEEDS_OWNER_Q_MAX} characters")
+    by = obj.get("by")
+    if not isinstance(by, str) or not 1 <= len(by) <= NEEDS_OWNER_BY_MAX:
+        errors.append(f"needs_owner.by must be a string of 1-{NEEDS_OWNER_BY_MAX} characters")
+    at = obj.get("at")
+    if not (isinstance(at, str) and _DAY.fullmatch(at) and _iso_day(at)):
+        errors.append("needs_owner.at must be an ISO date YYYY-MM-DD")
+    return errors
 
 
 _REQUIRED = ("id", "title", "details", "project", "created", "source")
@@ -78,6 +106,9 @@ def _record(obj, n: int) -> Record:
         s = obj.get("suggestion")
         if not isinstance(s, dict) or not _iso_day(s.get("at")):
             raise bad("a suggested item needs suggestion.at as an ISO date")
+    errors = check_needs_owner(obj.get("needs_owner"))
+    if errors:
+        raise bad(errors[0])
     known = {f.name for f in fields(Record)}
     extra = set(obj) - known
     if extra:
@@ -98,8 +129,16 @@ def loads(text: str) -> list[Record]:
     return out
 
 
+def record_dict(r: Record) -> dict:
+    """asdict(r) without needs_owner when it is unset or the item is done."""
+    d = asdict(r)
+    if d["needs_owner"] is None or r.status == "done":
+        del d["needs_owner"]
+    return d
+
+
 def dumps(records: list[Record]) -> str:
-    return "".join(json.dumps(asdict(r), sort_keys=True, ensure_ascii=False) + "\n"
+    return "".join(json.dumps(record_dict(r), sort_keys=True, ensure_ascii=False) + "\n"
                    for r in sorted(records, key=lambda r: r.id))
 
 

@@ -112,6 +112,10 @@ def transact(store, change: Change, *, today: date, source: str, new_id: Callabl
             records = out
 
         new_jsonl = dumps(records)
+        try:
+            loads(new_jsonl)
+        except TodoError as e:
+            raise TodoError(f"refusing to write agent-todos.jsonl that does not load: {e}") from None
         changed: dict[str, str] = {}
         if new_jsonl != jsonl:
             changed[JSONL] = new_jsonl

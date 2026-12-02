@@ -24,14 +24,27 @@ def _latest_date(records: list[Record]) -> str | None:
     dates = []
     for r in records:
         dates.append(r.created)
-        for d in (r.closed, r.suggestion):
+        # needs_owner on a done item is dropped when stored, so it must not move the date
+        flag = r.needs_owner if r.status != "done" else None
+        for d in (r.closed, r.suggestion, flag):
             if d and d.get("at"):
                 dates.append(d["at"])
     return max(dates) if dates else None
 
 
-def _item(r: Record, box: str, with_project: bool, lead: str | None) -> list[str]:
+def _pr_marker(r: Record) -> str | None:
+    for c in r.done_when:
+        if "pr" in c:
+            return f"PR {c['pr']}"
+    return None
+
+
+def _item(r: Record, box: str, with_project: bool, lead: str | None,
+          pr_marker: bool = False) -> list[str]:
     head = f"{r.project}, {r.created}" if with_project else r.created
+    marker = _pr_marker(r) if pr_marker else None
+    if marker:
+        head += f", {marker}"
     lines = [f"- [{box}] {r.title} ({head}, id {r.id})"]
     if lead:
         lines.append(f"  - {lead}")
@@ -56,12 +69,24 @@ def render(records: list[Record], today: date) -> str:
                            f"Looks done: {s.get('reason', '')} (curator, {s.get('at', '')})")
         groups.append(lines)
 
+    # status check is required: an item closed in this transaction still carries needs_owner
     open_ = [r for r in records if r.status == "open"]
+    flagged = _newest_first([r for r in open_ if r.needs_owner])
+    if flagged:
+        lines = ["## Needs you"]
+        for r in flagged:
+            n = r.needs_owner
+            lead = (f"Needs you: {n['question']} ({n['by']}, {n['at']}). Answer: ask an agent to run "
+                    f'todo edit {r.id} --add-detail "<answer>" --clear-needs-owner')
+            lines += _item(r, " ", True, lead, pr_marker=True)
+        groups.append(lines)
+
+    open_ = [r for r in open_ if not r.needs_owner]
     projects = sorted({r.project for r in open_}, key=lambda p: (p == "unsorted", p))
     for p in projects:
         lines = [f"## {p}"]
         for r in _newest_first([r for r in open_ if r.project == p]):
-            lines += _item(r, " ", False, None)
+            lines += _item(r, " ", False, None, pr_marker=True)
         groups.append(lines)
 
     recent = []

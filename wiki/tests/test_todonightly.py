@@ -18,10 +18,12 @@ NOW = datetime(2026, 11, 19, 0, 45, tzinfo=timezone.utc)
 GH = "gh-test"
 
 
-def rec(id, status="open", title=None, details=(), done_when=(), suggestion=None, closed=None):
+def rec(id, status="open", title=None, details=(), done_when=(), suggestion=None, closed=None,
+        needs_owner=None):
     return Record(id=id, title=title or f"Item {id}", details=list(details), project="hermes",
                   created="2026-11-10", source="claude-box", status=status,
-                  done_when=list(done_when), suggestion=suggestion, closed=closed)
+                  done_when=list(done_when), suggestion=suggestion, closed=closed,
+                  needs_owner=needs_owner)
 
 
 def pr(repo_n):
@@ -527,3 +529,36 @@ def test_cli_nightly_dry_prints_summary(tmp_path, monkeypatch, capsys):
 def test_cli_nightly_public_only_refused(tmp_path, capsys):
     assert cli.main(_argv(tmp_path, _conf(tmp_path, public_only=True))) == 2
     assert not (tmp_path / "gh.log").exists() and not (tmp_path / "ev.json").exists()  # catches nightly running on a public box
+
+
+NEEDS = {"question": "Which seed?", "by": "ra-night", "at": "2026-11-18"}
+
+
+def test_nightly_preserves_needs_owner(tmp_path):
+    tree = Tree([rec("aaaaaa", needs_owner=NEEDS)])
+    go(tmp_path, tree)
+    assert tree.records()["aaaaaa"].needs_owner == NEEDS
+    assert '"needs_owner": ' in tree.files[JSONL]  # catches the nightly rewriting records without the field
+
+
+def test_nightly_check_close_drops_needs_owner(tmp_path):
+    tree = Tree([rec("aaaaaa", done_when=[pr("o/r#5")], needs_owner=NEEDS)])
+    go(tmp_path, tree, Gh({"repos/o/r/pulls/5": merged()}))
+    r = tree.records()["aaaaaa"]  # loads() succeeded
+    assert r.status == "done" and r.needs_owner is None
+    assert "needs_owner" not in tree.files[JSONL]
+    assert "## Needs you" not in tree.files[PAGE]  # catches the dump rule or the render filter missing
+
+
+def test_nightly_suggestion_keeps_needs_owner(tmp_path):
+    from hermes_wiki.todocmds import cmd_reopen
+    tree = Tree([rec("aaaaaa", needs_owner=NEEDS)])
+    go(tmp_path, tree, suggestions=sline(id="aaaaaa", reason="looks merged", evidence="pr #3"))
+    r = tree.records()["aaaaaa"]
+    assert r.status == "suggested" and r.needs_owner == NEEDS
+    assert "## Needs you" not in tree.files[PAGE]
+    cfg = WikiConfig(root=tmp_path, source="claude-droplet", gh=GH, state_dir=tmp_path / "st")
+    cmd_reopen(cfg, tree, "aaaaaa", today=TODAY, new_id=lambda: "ffffff", sleep=lambda s: None)
+    r = tree.records()["aaaaaa"]
+    assert r.status == "open" and r.needs_owner == NEEDS
+    assert "## Needs you" in tree.files[PAGE]  # catches the drop rule being status != open
