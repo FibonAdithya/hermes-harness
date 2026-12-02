@@ -416,3 +416,17 @@ def test_transact_refuses_write_that_does_not_load():  # catches deleting the lo
     with pytest.raises(TodoError, match="does not load"):
         run(tree, fn=corrupt)
     assert tree.commits == []
+
+
+def test_owner_tick_on_flagged_item():  # catches the dump rule or the Needs you status filter missing
+    flagged = rec("aaaaaa")
+    flagged.needs_owner = {"question": "Which seed?", "by": "ra-night", "at": "2026-12-02"}
+    rs = [flagged, rec("bbbbbb")]
+    page = render(rs, TODAY)
+    assert "## Needs you" in page
+    tree = FakeTree([("b", files(rs, page=tick(page, "aaaaaa")))])
+    run(tree)
+    out = committed(tree)  # loads() of the written file succeeds
+    assert out["aaaaaa"].status == "done" and out["aaaaaa"].needs_owner is None
+    assert "needs_owner" not in tree.commits[-1][1][JSONL]
+    assert "## Needs you" not in tree.commits[-1][1][PAGE]
