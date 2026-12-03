@@ -75,11 +75,13 @@ B = lambda trips, n: [True] * trips + [False] * (n - trips)
     (B(5, 15), B(2, 3), False),   # 4b: 0.667 < 2*0.333+0.1 = 0.767
     (B(0, 12), B(0, 4), False),   # 5: clean trial
     ([],       B(0, 0), False),   # 5: empty trial
+    (B(1, 5),  B(1, 1), False),   # 6: exactly TRIP_BASE_MIN_RUNS runs is enough for the rate branch
 ])
 def test_trip_breach(baseline, trial, breach):
     """Catches, by row: dropping TRIP_MIN (1); a zero baseline treated like a
     non-zero one (2); dropping TRIP_BASE_MIN_RUNS (3); a wrong factor or margin (4a/4b);
-    firing on a clean or empty trial (5)."""
+    firing on a clean or empty trial (5); `<=` for `<` in the TRIP_BASE_MIN_RUNS
+    test (6)."""
     assert trip_breach(baseline, trial) is breach
 ```
 
@@ -132,7 +134,7 @@ git commit -m "feat(tuner): per-run trip detector and baseline rate rule for ser
 - Produces (private to `Cycle`):
   - `_baseline_sessions(self, rec: FixRecord, run: Session, before: float) -> list[Session]`: the sessions `_harm` already selects for `rates`, moved out unchanged: same group as `run`, with calls, not shadows, started in `[before - BASELINE_DAYS*DAY, before)`. `_harm` calls it for `rates`.
   - `_other_fix_live(self, s: Session, rec_id: str) -> bool`: True when a ledger record with `id != rec_id` and `live_from is not None` has `live_from < s.started_at` and (`decided_at is None` or `decided_at > s.started_at`), and is either in `GLOBAL_KINDS` or in `JOB_KINDS` with `target == s.job_id`.
-  - `_trip_harm(self, rec: FixRecord, runs: list[Session], before: float) -> bool`: groups `runs` (job fix: one group; global fix: `_run_group`). For each group, `trial = [tripped(call_results(r.id)) for r in group]` and `baseline = [tripped(call_results(s.id)) for s in _baseline_sessions(rec, group[0], before) if not _other_fix_live(s, rec.id)]`. True if `trip_breach` holds for any group. Lets `HistoryUnavailable` propagate.
+  - `_trip_harm(self, rec: FixRecord, runs: list[Session], before: float) -> bool`: groups `runs` (job fix: one group; global fix: `_run_group`). For each group, `trial = [tripped(call_results(r.id)) for r in group]` and `baseline = [tripped(call_results(s.id)) for s in _baseline_sessions(rec, group[0], before) if not _other_fix_live(s, rec.id)]`. True if `trip_breach` holds for any group. Returns False when `not policy.HARM_CHECKS` (the switch `_harm` already honours; without it the trip rule would still roll back with harm checks off). Lets `HistoryUnavailable` propagate.
 
 - [ ] **Step 1: Write the failing tests**
 
@@ -149,6 +151,10 @@ def test_registry_keys_match_signals():
     a signal dropped from SIGNALS, or a changed order."""
     assert SIGNALS == ("unknown_tool", "server_tripped", "self_inflicted_errors", "run_failed")
     assert tuple(CHECKS) == ("unknown_tool", "self_inflicted_errors", "run_failed")
+
+# test_upstream_errors_are_not_harm: signals() can no longer return server_tripped, so
+# its "upstream_error counted in server_tripped" guard moves to the helper. Add:
+    assert not tripped(res)
 ```
 
 In `test_cycle.py`, shared helper:
@@ -171,12 +177,13 @@ Tests. Each docstring states what it catches.
 - **8 `test_job_fix_baseline_leaves_out_runs_under_a_config_fix`**: `fix, bridge = job_prompt_trial(env)`; rebuild the db from `SETUP_SESSIONS[env.root]` with days 2–4 of its triage runs carrying `TRIPPED`, plus `later_run(TRIPPED, day=1)`; `add_record` a rolled-back config record with `live_from=NOW - 4 * DAY`, `decided_at=NOW - 1.5 * DAY` (covers days 2–4 at 07:00, not the shadow-day live run) → job fix `("rolled_back", "harm: server_tripped (early)")`. Without the exclusion the baseline is 3/28 (days 2–28 plus `shadow_setup`'s live run) and a single trip does not breach. Catches: excluding only job fixes on the same target.
 - **9 `test_chat_trip_with_a_clean_chat_baseline_rolls_back`**: `config_trial(env, applied_days_ago=0)`; six clean chats `chat(NOW - d * DAY, [(GET, {"message_id": "m"}, "b")])` for d in 1..6 plus `chat(NOW + DAY, TRIPPED)` → `("rolled_back", "harm: server_tripped (early)")`. Catches: a zero baseline handled by the rate branch (TRIP_MIN would block it).
 - **10 `test_shadow_trip_judged_against_the_job_baseline`**, parametrized `(tripped_days, state, reason)` over `(set(), "shadow_failed", "harm: server_tripped")` and `({2, 3, 4}, "trial", "")`: `shadow_setup(env, old_mod=..., new_mod=...` as in `passing_shadow`, `extra_calls=TRIPPED, base_runs=flaky_triage(range(2, 30), tripped_days))`; `run_cycle(env, FakeBridge(jobs=jobs()), NOW)`. Catches: the shadow path not calling the rule (first row) or still using the per-run check (second row).
-- **`test_trip_rule_history_failure_is_logged`**: config trial; six clean baseline chats as in 9 plus the tripped `chat(NOW + DAY, TRIPPED)`. Patch `History.call_results` on the class, as `test_history_failure_in_shadow_harm_check_is_logged_and_the_cycle_continues` does, to raise `HistoryUnavailable("database is locked")` for every session id except the trial chat's. Expect the record still `"trial"` and an error starting `f"harm check {fix.id}: HistoryUnavailable"`. Catches: the trip call placed outside the `try`.
+- **`test_trip_rule_respects_harm_checks_switch`**: as 9, with `monkeypatch.setattr(policy, "HARM_CHECKS", False)` (a module attribute, as `test_harm_checks_switch_off` does; not a default argument) → state `"trial"`. Catches: `_trip_harm` ignoring `policy.HARM_CHECKS`.
+- **`test_trip_rule_history_failure_is_logged`**: config trial; six clean baseline chats as in 9 plus the tripped `chat(NOW + DAY, TRIPPED)`, run at `NOW + 2 * DAY`. Patch `History.call_results` on the class, as `test_history_failure_in_shadow_harm_check_is_logged_and_the_cycle_continues` does, with a per-id read counter: the trial chat's reads always succeed; a baseline chat's **first** read succeeds (the per-run `_harm` reads it once for `rates`) and every later read raises `HistoryUnavailable("database is locked")`. So the per-run pass completes and the failure happens inside `_trip_harm`. Expect: the record still `"trial"`, an error starting `f"harm check {fix.id}: HistoryUnavailable"`, and **no** error starting `"judge_trials:"`. Catches: the trip call placed outside the `try` (then `Cycle._step` catches it and logs `judge_trials: unexpected HistoryUnavailable`, with no `harm check` line). If the builder finds something reads the baseline chats before `judge_trials`, raise on reads after the per-run pass's read instead, and say so in the report. Note: the plan's earlier version (raise on every baseline read) did not discriminate. The per-run pass raised first, so `_trip_harm` was never reached, and `_step` swallowed the moved-out call.
 
 - [ ] **Step 2: Run the new tests and confirm which fail**
 
-Run: `cd tuner && uv run pytest tests/test_cycle.py -q -k "trip or baseline_leaves or undecided or clean_chat_baseline"`
-Expected FAIL before the code change: 6, 8, 10's `{2,3,4}` row, and the registry test. Expected PASS already (the per-run check still fires on them; they guard the new code against the Step 5 mutations): 7, 9, the undecided test, 10's first row, the history test. Record the actual split.
+Run: `cd tuner && uv run pytest tests/test_harm.py tests/test_cycle.py -q -k "trip or baseline_leaves or undecided or clean_chat_baseline or registry or upstream"`
+Expected FAIL before the code change: 6, 10's `{2,3,4}` row, the registry test, the HARM_CHECKS test and the history test. In the last two, the per-run check still rolls the chat back. Expected PASS already (the per-run check fires on them, and rollback is what they expect; they guard the new code against the Step 5 mutations): 7, 8, 9, the undecided test, 10's first row, the upstream test. Record the actual split.
 
 - [ ] **Step 3: Implement in `cycle.py`**
 
@@ -193,9 +200,18 @@ Expected FAIL before the code change: 6, 8, 10's `{2,3,4}` row, and the registry
 Run: `cd tuner && uv run pytest -q > /tmp/tuner-tests.log 2>&1; tail -3 /tmp/tuner-tests.log`
 Expected: all pass. Report the exact count from the log against 1053 at the start.
 
-- [ ] **Step 5: Mutation check (the new tests must catch these)**
+- [ ] **Step 5: Commit** (before the mutation check: Step 6 restores files with `git checkout`, which would otherwise discard this task's uncommitted work)
 
-Apply each, run the named test, confirm FAIL, then restore with `git checkout -- <file>`:
+```bash
+git status --short   # only harm.py, cycle.py, test_harm.py, test_cycle.py, runbooks/tuner.md
+git add tuner/hermes_tuner/harm.py tuner/hermes_tuner/cycle.py tuner/tests/test_harm.py tuner/tests/test_cycle.py runbooks/tuner.md
+git commit -m "feat(tuner): judge server_tripped per group against the run group's baseline"
+```
+
+- [ ] **Step 6: Mutation check (the new tests must catch these)**
+
+Apply each, run the named test, confirm FAIL, then restore with `git checkout -- <file>`.
+After the last one, `git status --short` must be empty:
 
 | mutation | test that must fail |
 |---|---|
@@ -207,18 +223,20 @@ Apply each, run the named test, confirm FAIL, then restore with `git checkout --
 | shadow path: remove the `_trip_harm` call | test 10 first row |
 | `_harm_in_trial`: move the `_trip_harm` call outside the `try` | `test_trip_rule_history_failure_is_logged` |
 | `CHECKS`: put `"server_tripped": lambda r, b: tripped(r.results)` back | `test_registry_keys_match_signals`, test 6 |
-
-- [ ] **Step 6: Commit**
-
-```bash
-git status --short   # only harm.py, cycle.py, test_harm.py, test_cycle.py, runbooks/tuner.md
-git add tuner/hermes_tuner/harm.py tuner/hermes_tuner/cycle.py tuner/tests/test_harm.py tuner/tests/test_cycle.py runbooks/tuner.md
-git commit -m "feat(tuner): judge server_tripped per group against the run group's baseline"
-```
+| `_trip_harm`: delete the `HARM_CHECKS` gate | `test_trip_rule_respects_harm_checks_switch` |
+| `trip_breach`: `len(baseline) < TRIP_BASE_MIN_RUNS` → `<=` | `test_trip_breach` row 6 |
 
 ---
 
 ## After both tasks (orchestrator)
 
 - Dry run on hermes-vm against a scratch copy of the branch (as for PR #39: `~/tuner-scratch-tb`, `.venv/bin/python -m hermes_tuner run --dry-run`). Expect no `rollback` planned for the current ledger. Paste the `planned` list.
+- Put the per-run replay in the PR body as a known limit of this change.
+  MEASURED 2026-12-03 on hermes-vm (box `ee89a64`), with a scratch script running
+  `harm.signals` on each tripped run against that group's 28 days before the run:
+  `self_inflicted_errors` also fires on 3 of the 9 tripped briefing runs (11-04, 11-10,
+  11-23; e.g. 11-23 has 4 tool errors in 39 calls, rate 0.103 against a limit of 0.099).
+  A trial with one of those runs in its window is still rolled back early, as
+  `self_inflicted_errors`. That signal is out of scope (spec non-goals), so the spec's
+  "keeps going" column applies to `server_tripped` alone.
 - Open the PR with the spec's replay table and the claim table. Follow the review-pr loop.
