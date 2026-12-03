@@ -1,13 +1,14 @@
 """Harm signals: does a run's own tool results show a fix hurt it?
 
-Pure functions over a run's (tool name, result text) pairs. Callers build
+Pure functions over a run's (tool name, result text) pairs, and the rule that judges a
+run group's tripped runs against its baseline (`trip_breach`). Callers build
 `RunEvidence` and `Baseline`; nothing here touches the bridge or the ledger.
 """
 from __future__ import annotations
 
 import json
 import re
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass
 from statistics import mean
 
@@ -17,6 +18,14 @@ SIGNALS = ("unknown_tool", "server_tripped", "self_inflicted_errors", "run_faile
 SELF_ERR_MIN = 3
 SELF_ERR_FACTOR = 2.0
 SELF_ERR_MARGIN = 0.05
+# server_tripped is judged per run group against the group's baseline (trip_breach).
+# Replay 2026-12-03 (spec 2026-12-03-tuner-trip-baseline): the briefing trips on its own
+# in 1/15..2/15 baseline runs, and single-trip trials were rolled back for it; a trial at
+# 2/3 against 0/12 (20261029-d4ec5691) still breaches.
+TRIP_MIN = 2
+TRIP_FACTOR = 2.0
+TRIP_MARGIN = 0.1
+TRIP_BASE_MIN_RUNS = 5
 OUTAGE_WINDOW_S = 6 * 3600
 
 LOOP_SUFFIX = re.compile(
@@ -98,9 +107,11 @@ def _unknown_tool(run: RunEvidence, base: Baseline) -> bool:
     return False
 
 
-def _server_tripped(run: RunEvidence, base: Baseline) -> bool:
+def tripped(results: Iterable[tuple[str, str]]) -> bool:
+    """A run tripped a server: a tool error on an MCP server, then that server reported
+    unreachable."""
     erred: set[str] = set()
-    for name, text in run.results:
+    for name, text in results:
         c = classify(name, text)
         if not c:
             continue
@@ -109,6 +120,23 @@ def _server_tripped(run: RunEvidence, base: Baseline) -> bool:
         elif c[0] == "server_unreachable" and c[1] in erred:
             return True
     return False
+
+
+def trip_breach(baseline: Sequence[bool], trial: Sequence[bool]) -> bool:
+    """Whether a group's trial runs trip clearly more often than its baseline runs (one
+    bool per run: did it trip). With no baseline trips, or fewer than
+    TRIP_BASE_MIN_RUNS baseline runs, the first trial trip breaches."""
+    trips = sum(trial)
+    if not trips:
+        return False
+    if len(baseline) < TRIP_BASE_MIN_RUNS or not any(baseline):
+        return True
+    rate = sum(baseline) / len(baseline)
+    return trips >= TRIP_MIN and trips / len(trial) > TRIP_FACTOR * rate + TRIP_MARGIN
+
+
+def _server_tripped(run: RunEvidence, base: Baseline) -> bool:
+    return tripped(run.results)
 
 
 def _self_inflicted_errors(run: RunEvidence, base: Baseline) -> bool:

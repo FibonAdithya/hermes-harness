@@ -4,7 +4,8 @@ import pytest
 
 from hermes_tuner import history, policy
 from hermes_tuner.harm import (
-    CHECKS, SIGNALS, Baseline, RunEvidence, classify, error_rate, names_tool, signals)
+    CHECKS, SIGNALS, Baseline, RunEvidence, classify, error_rate, names_tool, signals,
+    trip_breach, tripped)
 
 GET = "mcp__google__get_gmail_message_content"
 
@@ -121,6 +122,38 @@ def test_upstream_errors_are_not_harm():
     Catches: upstream_error counted in self_inflicted_errors or server_tripped."""
     res = ((GET, API_ERR),) * 5 + ((GET, DOWN),) + ((GET, OK),) * 5
     assert signals(RunEvidence(res), Baseline()) == []
+
+
+def test_tripped_needs_the_run_s_own_errors_first():
+    """Catches: firing on a plain outage, or on errors from another server."""
+    other = "mcp__compute__run_task"
+    assert not tripped(((GET, DOWN), (GET, OK)))
+    assert not tripped(((other, WRAP(other, '{"error": "Error calling tool \'run_task\': x"}')), (GET, DOWN)))
+    assert tripped(((GET, ARG_ERR), (GET, DOWN)))
+    assert not tripped(((GET, DOWN), (GET, ARG_ERR)))
+
+
+def B(trips: int, n: int) -> list[bool]:
+    return [True] * trips + [False] * (n - trips)
+
+
+@pytest.mark.parametrize("baseline, trial, breach", [
+    (B(1, 15), B(1, 2), False),   # 1: rate alone breaches (0.5 > 0.233); only TRIP_MIN stops it
+    (B(0, 12), B(1, 1), True),    # 2: zero baseline, first trip
+    (B(1, 3), B(1, 1), True),     # 3: baseline under TRIP_BASE_MIN_RUNS -> first trip
+    (B(1, 15), B(2, 3), True),    # 4a: 0.667 > 2*0.067+0.1
+    (B(5, 15), B(2, 3), False),   # 4b: 0.667 < 2*0.333+0.1 = 0.767
+    (B(3, 10), B(7, 10), False),  # strict: 0.7 == 2*0.3+0.1 exactly, not above it
+    (B(0, 12), B(0, 4), False),   # 5: clean trial
+    ([], B(0, 0), False),         # 5: empty trial
+    (B(1, 5), B(1, 1), False),    # 6: exactly TRIP_BASE_MIN_RUNS runs is enough for the rate branch
+])
+def test_trip_breach(baseline, trial, breach):
+    """Catches, by row: dropping TRIP_MIN (1); a zero baseline treated like a
+    non-zero one (2); dropping TRIP_BASE_MIN_RUNS (3); a wrong factor or margin (4a/4b);
+    `>=` for `>` (strict); firing on a clean or empty trial (5); `<=` for `<` in the
+    TRIP_BASE_MIN_RUNS test (6)."""
+    assert trip_breach(baseline, trial) is breach
 
 
 def test_server_tripped_needs_the_run_s_own_errors_first():
