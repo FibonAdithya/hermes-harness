@@ -81,7 +81,7 @@ only against the job fix; they count against a config or skill fix again once th
 job fix is kept or rolled back. Signals, per run:
 
 - `unknown_tool`: a tool call failed as unknown, the fix's own text names that tool, and it is neither registered in Hermes nor a live composed tool.
-- `server_tripped`: calls to an MCP server failed with tool errors, then the server was reported unreachable.
+- `server_tripped`: calls to an MCP server failed with tool errors, then the server was reported unreachable, and the change's runs did so clearly more often than the same group's runs in the 28 days before it went live (runs under other live changes left out). In a group with no such trips before, one is enough.
 - `self_inflicted_errors`: at least 3 malformed or failed calls, and an error share above twice the baseline plus 0.05. The baseline is per group,
   over the 28 days before the fix went live: for a job fix, the target job's runs;
   for a config or skill fix, chats are judged against chats and each editable job
