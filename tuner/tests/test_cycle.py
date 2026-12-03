@@ -3187,6 +3187,19 @@ def test_chat_trip_with_a_clean_chat_baseline_rolls_back(env):
     assert (rec.state, rec.reason) == ("rolled_back", "harm: server_tripped (early)")
 
 
+def test_chat_trip_judged_against_chats_not_the_flaky_briefing(env):
+    """Triage tripped on 3 of its 10 baseline days, chats never did. The trial has a
+    clean triage run, then one tripped chat: the chat group's clean baseline rolls it
+    back. Catches: trial runs pooled into one group (the chat trip would be judged
+    against triage's 3/10 and kept by TRIP_MIN)."""
+    fix = config_trial(env, applied_days_ago=0)
+    build(env, flaky_triage(range(1, 11), {1, 2, 3}) + clean_chats()
+          + [later_run([], day=1), chat(NOW + 1.5 * DAY, TRIPPED)])
+    run_cycle(env, FakeBridge(jobs=jobs(), config={CFG_KEY: 0.7}), NOW + 2 * DAY)
+    rec = Ledger.load(env.root).get(fix.id)
+    assert (rec.state, rec.reason) == ("rolled_back", "harm: server_tripped (early)")
+
+
 def test_trip_rule_respects_harm_checks_switch(env, monkeypatch):
     """Catches: the trip rule ignoring policy.HARM_CHECKS."""
     monkeypatch.setattr(policy, "HARM_CHECKS", False)
