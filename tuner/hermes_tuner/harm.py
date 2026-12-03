@@ -135,10 +135,6 @@ def trip_breach(baseline: Sequence[bool], trial: Sequence[bool]) -> bool:
     return trips >= TRIP_MIN and trips / len(trial) > TRIP_FACTOR * rate + TRIP_MARGIN
 
 
-def _server_tripped(run: RunEvidence, base: Baseline) -> bool:
-    return tripped(run.results)
-
-
 def _self_inflicted_errors(run: RunEvidence, base: Baseline) -> bool:
     errors = sum(1 for n, t in run.results if (c := classify(n, t)) and c[0] == "tool_error")
     if errors < SELF_ERR_MIN:
@@ -151,9 +147,10 @@ def _run_failed(run: RunEvidence, base: Baseline) -> bool:
     return (run.status == "error" or run.delivery_failed) and not base.outage
 
 
+# Per-run checks. server_tripped has none: it is judged per run group against the
+# group's baseline (trip_breach), by the cycle.
 CHECKS: dict[str, Callable[[RunEvidence, Baseline], bool]] = {
     "unknown_tool": _unknown_tool,
-    "server_tripped": _server_tripped,
     "self_inflicted_errors": _self_inflicted_errors,
     "run_failed": _run_failed,
 }
@@ -162,4 +159,4 @@ CHECKS: dict[str, Callable[[RunEvidence, Baseline], bool]] = {
 def signals(run: RunEvidence, base: Baseline) -> list[str]:
     if not policy.HARM_CHECKS:
         return []
-    return [s for s in SIGNALS if CHECKS[s](run, base)]
+    return [s for s in SIGNALS if s in CHECKS and CHECKS[s](run, base)]

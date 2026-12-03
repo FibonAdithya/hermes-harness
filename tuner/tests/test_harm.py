@@ -84,13 +84,16 @@ def test_signals_on_the_incident_a_run():
     res = (("tool_describe", UNKNOWN),) * 2 + ((GET, ARG_ERR),) * 2 + ((GET, ARG_ERR + LOOP),) \
         + ((GET, DOWN + LOOP),) * 2 + ((GET, OK),) * 35
     assert signals(RunEvidence(res, fix_text=FIX), Baseline((0.0,) * 17)) == [
-        "unknown_tool", "server_tripped", "self_inflicted_errors"]
+        "unknown_tool", "self_inflicted_errors"]
+    assert tripped(res)
 
 
 def test_registry_keys_match_signals():
-    """Catches: a signal without a check, or an extra check, or a changed order."""
+    """server_tripped is judged per run group (trip_breach), not per run.
+    Catches: a per-run check for server_tripped left in (any trip rolls back again),
+    a signal dropped from SIGNALS, or a changed order."""
     assert SIGNALS == ("unknown_tool", "server_tripped", "self_inflicted_errors", "run_failed")
-    assert tuple(CHECKS) == SIGNALS
+    assert tuple(CHECKS) == ("unknown_tool", "self_inflicted_errors", "run_failed")
 
 
 def test_unknown_tool_needs_the_fix_to_name_it():
@@ -122,6 +125,7 @@ def test_upstream_errors_are_not_harm():
     Catches: upstream_error counted in self_inflicted_errors or server_tripped."""
     res = ((GET, API_ERR),) * 5 + ((GET, DOWN),) + ((GET, OK),) * 5
     assert signals(RunEvidence(res), Baseline()) == []
+    assert not tripped(res)
 
 
 def test_tripped_needs_the_run_s_own_errors_first():
@@ -154,16 +158,6 @@ def test_trip_breach(baseline, trial, breach):
     `>=` for `>` (strict); firing on a clean or empty trial (5); `<=` for `<` in the
     TRIP_BASE_MIN_RUNS test (6)."""
     assert trip_breach(baseline, trial) is breach
-
-
-def test_server_tripped_needs_the_run_s_own_errors_first():
-    """Catches: firing on a plain outage, or on errors from another server."""
-    other = "mcp__compute__run_task"
-    assert "server_tripped" not in signals(RunEvidence(((GET, DOWN), (GET, OK))), Baseline())
-    assert "server_tripped" not in signals(
-        RunEvidence(((other, WRAP(other, '{"error": "Error calling tool \'run_task\': x"}')), (GET, DOWN))), Baseline())
-    assert "server_tripped" in signals(RunEvidence(((GET, ARG_ERR), (GET, DOWN))), Baseline())
-    assert "server_tripped" not in signals(RunEvidence(((GET, DOWN), (GET, ARG_ERR))), Baseline())
 
 
 @pytest.mark.parametrize("errors, total, base_mean, fired", [
