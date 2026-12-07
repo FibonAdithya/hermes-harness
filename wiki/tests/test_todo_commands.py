@@ -363,3 +363,170 @@ def test_unmigrated_list_uses_old_path(tmp_path):
         "# Todos\n\n", "# Todos\n\n## Agent follow-ups\n- [ ] One (2026-11-12, claude-box, id 111111)\n\n", 1)
     out = todocmds.cmd_list(cfg_for(tmp_path), Unmigrated(), False, False, None, run=Run(gh=_gh([], todos)))
     assert any(r.title == "One" and r.id == "111111" and r.status == "open" for r in out)  # catches list failing before migration
+
+
+def test_show_returns_record_and_format_has_everything(tmp_path):
+    r = Record(id="aaaaaa", title="Fix it", details=["d one", "d two"], project="chain",
+               created="2026-11-10", source="claude-box",
+               done_when=[{"pr": "a/b#3", "state": "merged"}])
+    tree, _ = seed(tmp_path, [r, rec("bbbbbb")])
+    got = todocmds.cmd_show(cfg_for(tmp_path), tree, "aaaaaa")
+    assert got == r
+    text = todocmds.format_record(got)
+    for want in ("aaaaaa", "Fix it", "chain", "2026-11-10", "open", "d one", "d two", "pr:a/b#3"):
+        assert want in text
+    # catches a show that prints only the title, or returns the wrong record
+
+
+def test_show_text_keeps_check_state():
+    with_state = rec("aaaaaa", done_when=[{"pr": "a/b#3", "state": "merged"}])
+    without = rec("bbbbbb", done_when=[{"issue": "a/b#4"}])
+    assert "  - pr:a/b#3 (merged)\n" in todocmds.format_record(with_state)
+    assert "  - issue:a/b#4\n" in todocmds.format_record(without)
+    # catches the text output dropping a check's state (it is in --json)
+
+
+def test_show_prints_suggestion_and_close_reasons(tmp_path):
+    s = rec("aaaaaa", "suggested", suggestion={"at": "2026-11-18", "reason": "PR merged", "evidence": "e"})
+    d = rec("bbbbbb", "done", closed={"at": "2026-11-17", "by": "agent", "reason": "shipped it"})
+    assert "PR merged" in todocmds.format_record(s) and "2026-11-18" in todocmds.format_record(s)
+    t = todocmds.format_record(d)
+    assert "shipped it" in t and "agent" in t and "2026-11-17" in t
+    # catches dropping suggestion/closed from the text (Review Focus 2)
+
+
+def test_show_unknown_or_near_miss_id_exits_1(tmp_path):
+    tree, _ = seed(tmp_path, [rec("abc123")])
+    for bad in ("ffffff", "ABC123", "abc12"):
+        with pytest.raises(TodoError, match=f"no item with id {bad}") as e:
+            todocmds.cmd_show(cfg_for(tmp_path), tree, bad)
+        assert e.value.code == 1
+    # catches case-insensitive or prefix matching (Review Focus 4)
+
+
+def test_show_refused_on_public_only_without_gh_call(tmp_path):
+    class NoTree:
+        def head(self):
+            raise AssertionError("tree read on a public_only wiki")
+    with pytest.raises(TodoError) as e:
+        todocmds.cmd_show(cfg_for(tmp_path, public_only=True), NoTree(), "aaaaaa")
+    assert e.value.code == 2
+    # catches checking public_only after reading the tree (leaks private items to the box)
+
+
+def test_show_unmigrated_exits_1(tmp_path):
+    d = tmp_path / "dry"
+    d.mkdir()
+    (d / "todos.md").write_text("# Todos\n", encoding="utf-8")
+    with pytest.raises(TodoError, match="todo migrate first") as e:
+        todocmds.cmd_show(cfg_for(tmp_path), DryTree(d), "aaaaaa")
+    assert e.value.code == 1
+    # catches a KeyError/None crash or a silent fallback to todos.md (Review Focus 3)
+
+
+def test_show_marks_rejected_or_expired_suggestion_and_prints_evidence():
+    base = {"at": "2026-11-18", "reason": "PR merged", "evidence": "pr a/b#3 merged"}
+    live = todocmds.format_record(rec("aaaaaa", "suggested", suggestion=dict(base)))
+    assert "pr a/b#3 merged" in live and "rejected" not in live and "expired" not in live
+    rej = todocmds.format_record(rec("aaaaaa", suggestion=dict(base, rejected=True)))
+    exp = todocmds.format_record(rec("bbbbbb", suggestion=dict(base, expired=True)))
+    assert "(rejected)" in rej and "(expired)" in exp
+    # catches a refused suggestion on an open item printed as if it were current (final review)
+
+
+# --- needs_owner ---
+
+def _set_flag(tmp_path, q="Which seed?", status="open", **cfgkw):
+    tree, jl = seed(tmp_path, [rec("aaaaaa", status=status)])
+    c = cfg_for(tmp_path, **cfgkw)
+    todocmds.cmd_edit(c, tree, "aaaaaa", None, [], None, [], needs_owner=q, **kw())
+    return c, tree, jl
+
+
+def test_edit_sets_needs_owner(tmp_path):
+    _, _, jl = _set_flag(tmp_path)
+    assert loads(jl.read_text())[0].needs_owner == {"question": "Which seed?", "by": "claude-box",
+                                                    "at": "2026-11-19"}  # catches wrong by/at or unset
+
+
+def test_edit_clear_needs_owner(tmp_path):
+    c, tree, jl = _set_flag(tmp_path)
+    assert '"needs_owner"' in jl.read_text()
+    todocmds.cmd_edit(c, tree, "aaaaaa", None, [], None, [], clear_needs_owner=True, **kw())
+    assert "needs_owner" not in jl.read_text()  # catches writing null instead of omitting
+
+
+def test_clear_needs_owner_allowed_on_suggested(tmp_path):
+    tree, jl = seed(tmp_path, [rec("aaaaaa", status="suggested", suggestion={"at": "2026-11-18", "reason": "r"},
+                                   needs_owner={"question": "q", "by": "b", "at": "2026-11-18"})])
+    assert "needs_owner" in jl.read_text()
+    todocmds.cmd_edit(cfg_for(tmp_path), tree, "aaaaaa", None, [], None, [],
+                      clear_needs_owner=True, **kw())
+    assert "needs_owner" not in jl.read_text()  # catches refusing a clear on non-open items
+
+
+def test_set_and_clear_together_refused(tmp_path):
+    tree, jl = seed(tmp_path, [rec("aaaaaa")])
+    before = jl.read_text()
+    with pytest.raises(TodoError):
+        todocmds.cmd_edit(cfg_for(tmp_path), tree, "aaaaaa", None, [], None, [], needs_owner="q",
+                          clear_needs_owner=True, **kw())
+    assert jl.read_text() == before
+
+
+@pytest.mark.parametrize("status", ["done", "suggested"])
+def test_needs_owner_refused_unless_open(tmp_path, status):
+    extra = {"closed": {"at": "2026-11-01", "by": "agent", "reason": "r"}} if status == "done" else \
+        {"suggestion": {"at": "2026-11-18", "reason": "r"}}
+    tree, jl = seed(tmp_path, [rec("aaaaaa", status=status, **extra)])
+    before = jl.read_text()
+    with pytest.raises(TodoError) as e:
+        todocmds.cmd_edit(cfg_for(tmp_path), tree, "aaaaaa", None, [], None, [], needs_owner="q", **kw())
+    assert not isinstance(e.value, TodoRejected)
+    assert jl.read_text() == before  # catches a guard that checks only done
+
+
+@pytest.mark.parametrize("q", ["token ghp_" + "a" * 36, "a\nb", "   ", "x" * 301])
+def test_needs_owner_bad_question_rejected(tmp_path, q):
+    tree, jl = seed(tmp_path, [rec("aaaaaa")])
+    before = jl.read_text()
+    with pytest.raises(TodoRejected) as e:
+        todocmds.cmd_edit(cfg_for(tmp_path), tree, "aaaaaa", None, [], None, [], needs_owner=q, **kw())
+    assert all(m.startswith("needs_owner") for m in e.value.errors)  # catches unlabelled errors / skipped validate
+    assert jl.read_text() == before
+
+
+def test_needs_owner_300_chars_accepted(tmp_path):
+    _, _, jl = _set_flag(tmp_path, q="x" * 300)
+    assert loads(jl.read_text())[0].needs_owner["question"] == "x" * 300  # boundary
+
+
+def test_needs_owner_long_source_refused(tmp_path):
+    tree, jl = seed(tmp_path, [rec("aaaaaa")])
+    before = jl.read_text()
+    with pytest.raises(TodoRejected) as e:
+        todocmds.cmd_edit(WikiConfig(root=tmp_path, source="s" * 41, state_dir=tmp_path / "state"),
+                          tree, "aaaaaa", None, [], None, [], needs_owner="q", **kw())
+    assert e.value.errors[0].startswith("needs_owner")
+    assert jl.read_text() == before  # catches cmd_edit not calling check_needs_owner
+
+
+def test_done_clears_needs_owner(tmp_path):
+    tree, jl = seed(tmp_path, [rec("aaaaaa", needs_owner={"question": "q", "by": "b", "at": "2026-11-18"})])
+    todocmds.cmd_done(cfg_for(tmp_path), tree, "aaaaaa", "r", run=Run(), **kw())
+    assert "needs_owner" not in jl.read_text()
+
+
+def test_reopen_does_not_restore_needs_owner(tmp_path):
+    tree, jl = seed(tmp_path, [rec("aaaaaa", needs_owner={"question": "q", "by": "b", "at": "2026-11-18"})])
+    c = cfg_for(tmp_path)
+    todocmds.cmd_done(c, tree, "aaaaaa", "r", run=Run(), **kw())
+    todocmds.cmd_reopen(c, tree, "aaaaaa", **kw())
+    r = loads(jl.read_text())[0]
+    assert r.status == "open" and r.needs_owner is None
+
+
+def test_show_prints_needs_owner():
+    r = rec("aaaaaa", needs_owner={"question": "Which seed?", "by": "ra-night", "at": "2026-12-02"})
+    assert "needs owner: 2026-12-02 by ra-night: Which seed?\n" in todocmds.format_record(r)
+    assert "needs owner" not in todocmds.format_record(rec("bbbbbb"))

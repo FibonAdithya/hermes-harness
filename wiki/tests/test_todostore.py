@@ -403,3 +403,30 @@ def test_take_section_items_keeps_non_items_and_outside_bytes():  # catches remo
 def test_take_section_items_without_section_is_identity():  # catches taking items from the owner's other sections
     assert todos.take_section_items(TODOS_MD.replace(SECTION_HEAD, "")) == (
         [], TODOS_MD.replace(SECTION_HEAD, ""))
+
+
+def test_transact_refuses_write_that_does_not_load():  # catches deleting the load check in transact
+    rs = [rec("aaaaaa")]
+    tree = FakeTree([("b", files(rs))])
+
+    def corrupt(records, today):
+        records[0].needs_owner = {"question": "", "by": "x", "at": "2026-12-02"}
+        return records
+
+    with pytest.raises(TodoError, match="does not load"):
+        run(tree, fn=corrupt)
+    assert tree.commits == []
+
+
+def test_owner_tick_on_flagged_item():  # catches the dump rule or the Needs you status filter missing
+    flagged = rec("aaaaaa")
+    flagged.needs_owner = {"question": "Which seed?", "by": "ra-night", "at": "2026-12-02"}
+    rs = [flagged, rec("bbbbbb")]
+    page = render(rs, TODAY)
+    assert "## Needs you" in page
+    tree = FakeTree([("b", files(rs, page=tick(page, "aaaaaa")))])
+    run(tree)
+    out = committed(tree)  # loads() of the written file succeeds
+    assert out["aaaaaa"].status == "done" and out["aaaaaa"].needs_owner is None
+    assert "needs_owner" not in tree.commits[-1][1][JSONL]
+    assert "## Needs you" not in tree.commits[-1][1][PAGE]

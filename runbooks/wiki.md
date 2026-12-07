@@ -261,8 +261,8 @@ suggestions").
 **Records.** Fields: `id` (6 lowercase hex), `title` (1-120 characters, one
 line), `details` (at most 15 lines of 1-300 characters), `project`
 (`[a-z0-9][a-z0-9._-]{0,39}`, `unsorted` when unknown), `created` (UTC date),
-`source` (the config's `source`), `status`, `done_when`, `closed` and
-`suggestion`.
+`source` (the config's `source`), `status`, `done_when`, `closed`,
+`suggestion` and `needs_owner`.
 
 - `status` is `open`, `suggested` (the curator or a check thinks it is done and
   the owner has not confirmed) or `done`.
@@ -279,14 +279,24 @@ line), `details` (at most 15 lines of 1-300 characters), `project`
   list that collects the evidence of every rejected or expired suggestion on
   the item, so a replaced suggestion does not make the old evidence usable
   again.
+- `needs_owner` is `{"question": TEXT, "by": TEXT, "at": DATE}`: the item is
+  waiting on an answer from the owner. It is omitted when unset, kept on open
+  and suggested items, and dropped when the item is closed.
 
-The page groups items as: `## Probably done, confirm` (suggested items), one
-`## PROJECT` heading per project with open items (alphabetical, `unsorted`
+The page groups items as: `## Probably done, confirm` (suggested items), `## Needs you` (open items with
+`needs_owner` set; each has one indented lead line with the question, who asked
+and when, and how to answer: ask an agent to run `todo edit ID --add-detail
+"<answer>" --clear-needs-owner`), one `## PROJECT` heading per project with the remaining open items (alphabetical, `unsorted`
 last), and `## Recently done` (items closed fewer than 7 days ago). Each item is
 `- [ ] TITLE (DATE, id XXXXXX)` in a project group and
-`- [ ] TITLE (PROJECT, DATE, id XXXXXX)` elsewhere, with its details indented
-two spaces. A hidden comment on the page carries the sha256 of the jsonl it was
-generated from.
+`- [ ] TITLE (PROJECT, DATE, id XXXXXX)` elsewhere. When the item has a `pr`
+check, `, PR OWNER/REPO#N` follows the date, for example
+`- [ ] TITLE (DATE, PR OWNER/REPO#N, id XXXXXX)`; this marker appears only in
+"Needs you" and the project groups, and uses the first `pr` check. Items in "Probably done,
+confirm" and "Recently done" have one indented line with the curator's or the
+closer's reason. Details are not on the page; `hermes-wiki todo show ID` prints
+them. A visible line under the header says so. A hidden comment on the page
+carries the sha256 of the jsonl it was generated from.
 
 **Commands.** All take `--config PATH`. Item text must not contain a secret
 (any secret-scan hit refuses it), and input is validated before any GitHub call.
@@ -296,12 +306,18 @@ generated from.
   stdin, stripping each and dropping blank ones. `--project` defaults to the repo
   name in the `origin` remote of the current directory (`unsorted` when there is
   none). A `CHECK` is `pr:OWNER/REPO#N` or `issue:OWNER/REPO#N`.
-- `hermes-wiki todo edit ID [--title T] [--clear-details] [--add-detail LINE]... [--project NAME] [--clear-done-when] [--done-when CHECK]...`
+- `hermes-wiki todo edit ID [--title T] [--clear-details] [--add-detail LINE]... [--project NAME] [--clear-done-when] [--done-when CHECK]... [--needs-owner TEXT | --clear-needs-owner]`
   changes the title or project and appends details and checks.
   `--clear-details` and `--clear-done-when` remove every detail line or every
   check first, then the `--add-detail` and `--done-when` lines are added, so
   `--clear-done-when --done-when pr:OWNER/REPO#2` replaces the checks and
   `--clear-done-when` alone removes them. The result is validated as for `add`.
+  `--needs-owner TEXT` sets the flag and is refused (exit 1) unless the item is
+  open. TEXT follows the detail-line rules (one line, at most 300 characters,
+  secret-scanned); `by` is the host's `source` and `at` is today's date.
+  `--clear-needs-owner` removes the flag; the two options cannot be combined
+  (exit 2). `todo done` clears the flag, and `todo show` prints it as a
+  `needs owner:` line.
 - `hermes-wiki todo done ID [--reason TEXT]` closes the item with `by: agent`
   (reason defaults to `done`; it is one line, at most 300 characters, and is
   secret-scanned). An item that is already done exits 0 with a message on stderr.
@@ -319,6 +335,9 @@ generated from.
 - `hermes-wiki todo list [--all] [--json] [--project NAME]` prints
   `ID TITLE` for open items, with ` [suggested]` or ` [done]` after the id.
   `--all` includes done items. `--json` prints one record per line.
+- `hermes-wiki todo show ID [--json]` prints one item in full: fields, details,
+  checks, and the close or suggestion reason. `--json` prints the record as one
+  JSON object. Unknown id exits 1; refused (exit 2) on a `public_only` wiki.
 - `hermes-wiki todo migrate` is a one-off, see "Migration".
 - `hermes-wiki todo nightly --suggestions PATH --evidence PATH --state PATH` is
   the droplet job's command, see "Nightly job".
@@ -333,8 +352,8 @@ not retried: the error names the item id, and the write may or may not have
 landed. Run `hermes-wiki todo list --all` on the laptop and look for that id
 before adding the item again.
 
-**Box (`public_only`).** `list` (with or without `--json`), `migrate` and
-`nightly` are refused with exit 2 and make no GitHub call. The other commands
+**Box (`public_only`).** `list` (with or without `--json`), `show`, `migrate`
+and `nightly` are refused with exit 2 and make no GitHub call. The other commands
 run, but print only ids and error messages, never file content, and write no
 progress log.
 

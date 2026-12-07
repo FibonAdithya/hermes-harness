@@ -187,10 +187,9 @@ def _add_seed(sub) -> None:
 def _cmd_todo(args, cfg) -> int:
     import json
     import secrets
-    from dataclasses import asdict
     from datetime import datetime, timezone
 
-    from . import todocmds, todomigrate, todos
+    from . import todocmds, todomigrate, todorecords, todos
 
     run, sleep = subprocess.run, time.sleep
     now = datetime.now(timezone.utc)
@@ -211,7 +210,8 @@ def _cmd_todo(args, cfg) -> int:
         elif args.todo_cmd == "edit":
             todocmds.cmd_edit(cfg, tree, args.id, args.title, args.add_detail, args.project,
                               args.done_when, clear_done_when=args.clear_done_when,
-                              clear_details=args.clear_details, **common)
+                              clear_details=args.clear_details, needs_owner=args.needs_owner,
+                              clear_needs_owner=args.clear_needs_owner, **common)
         elif args.todo_cmd == "rm":
             todocmds.cmd_rm(cfg, tree, args.id, **common)
         elif args.todo_cmd == "reopen":
@@ -243,10 +243,16 @@ def _cmd_todo(args, cfg) -> int:
             except todostore.NotMigrated:
                 raise todos.TodoError(todocmds.MIGRATE_FIRST, 1) from None
             print(json.dumps(summary, sort_keys=True))
+        elif args.todo_cmd == "show":
+            r = todocmds.cmd_show(cfg, tree, args.id)
+            if args.json:
+                print(json.dumps(todorecords.record_dict(r), sort_keys=True, ensure_ascii=False))
+            else:
+                print(todocmds.format_record(r), end="")
         else:
             for r in todocmds.cmd_list(cfg, tree, args.all, args.json, args.project, run=run):
                 if args.json:
-                    print(json.dumps(asdict(r), sort_keys=True, ensure_ascii=False))
+                    print(json.dumps(todorecords.record_dict(r), sort_keys=True, ensure_ascii=False))
                 else:
                     tag = {"suggested": " [suggested]", "done": " [done]"}.get(r.status, "")
                     print(f"{r.id}{tag} {r.title}")
@@ -261,7 +267,7 @@ def _cmd_todo(args, cfg) -> int:
 
 
 def _add_todo(sub) -> None:
-    p = sub.add_parser("todo", help="add, edit, tick or list agent follow-ups (agent-todos in the wiki repo)")
+    p = sub.add_parser("todo", help="add, edit, tick, list or show agent follow-ups (agent-todos in the wiki repo)")
     p.set_defaults(func=_cmd_todo)
     tsub = p.add_subparsers(dest="todo_cmd", required=True)
     a = tsub.add_parser("add", help="add an item; prints its id")
@@ -285,6 +291,10 @@ def _add_todo(sub) -> None:
                    help="remove every check first (then --done-when adds the new ones)")
     e.add_argument("--clear-details", action="store_true",
                    help="remove every detail line first (then --add-detail adds the new ones)")
+    no = e.add_mutually_exclusive_group()
+    no.add_argument("--needs-owner", metavar="TEXT",
+                    help="flag an open item as waiting on the owner, with the question to answer")
+    no.add_argument("--clear-needs-owner", action="store_true", help="remove the needs-owner flag")
     r = tsub.add_parser("rm", help="remove an item")
     r.add_argument("id")
     ro = tsub.add_parser("reopen", help="reopen a done item or reject a suggestion")
@@ -298,7 +308,10 @@ def _add_todo(sub) -> None:
     ls.add_argument("--all", action="store_true")
     ls.add_argument("--json", action="store_true", help="one JSON record per line")
     ls.add_argument("--project", help="only items of this project")
-    for child in (a, d, e, r, ro, ls, mg, nt):
+    sh = tsub.add_parser("show", help="print one item in full")
+    sh.add_argument("id")
+    sh.add_argument("--json", action="store_true", help="the record as one JSON object")
+    for child in (a, d, e, r, ro, ls, mg, nt, sh):
         child.add_argument("--config", default=argparse.SUPPRESS, help="config file path")
 
 

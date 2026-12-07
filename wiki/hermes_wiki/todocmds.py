@@ -10,11 +10,11 @@ from hermes_wiki import todos
 from hermes_wiki.config import WikiConfig
 from hermes_wiki.notes import _CONTROL
 from hermes_wiki.secretscan import find_secrets
-from hermes_wiki.todorecords import (Record, loads, new_id as _new_id, project_from_origin, reopen,
+from hermes_wiki.todorecords import (Record, check_needs_owner, loads, new_id as _new_id, project_from_origin, reopen,
                                      validate_item)
 from hermes_wiki.todostore import JSONL, Change, NotMigrated, transact
 from hermes_wiki.todotree import DryTree, GhTree
-from hermes_wiki.todos import StoreError, TodoError
+from hermes_wiki.todos import StoreError, TodoError, TodoRejected, validate
 
 MIGRATE_FIRST = "run hermes-wiki todo migrate first"
 IGNORED = "hermes-wiki: --project/--done-when ignored until hermes-wiki todo migrate"
@@ -118,6 +118,7 @@ def cmd_done(cfg: WikiConfig, tree, item_id: str, reason: str | None, *, today: 
         if r.status == "done":
             return None
         r.status = "done"
+        r.needs_owner = None
         r.closed = {"at": today.isoformat(), "by": "agent", "reason": reason or "done"}
         return records
 
@@ -128,11 +129,31 @@ def cmd_done(cfg: WikiConfig, tree, item_id: str, reason: str | None, *, today: 
         return todos.cmd_done(cfg, todos.store_for(cfg, run), item_id, sleep=sleep)
 
 
+def _needs_owner(cfg: WikiConfig, title: str, question: str, today: date) -> dict:
+    """The question is validated as one detail line; errors are relabelled for the flag."""
+    try:
+        _, (question,) = validate(title, [question])
+    except TodoRejected as e:
+        raise TodoRejected([m.replace("detail 1:", "needs_owner:", 1) if m.startswith("detail 1:")
+                            else f"needs_owner: {m}" for m in e.errors]) from None
+    obj = {"question": question, "by": cfg.source, "at": today.isoformat()}
+    errors = check_needs_owner(obj)
+    if errors:
+        raise TodoRejected(errors)
+    return obj
+
+
 def cmd_edit(cfg: WikiConfig, tree, item_id: str, title: str | None, add_details: list[str],
              project: str | None, checks: list[str], *, clear_done_when: bool = False,
-             clear_details: bool = False, today: date, new_id, sleep) -> bool:
+             clear_details: bool = False, needs_owner: str | None = None,
+             clear_needs_owner: bool = False, today: date, new_id, sleep) -> bool:
+    if needs_owner is not None and clear_needs_owner:
+        raise TodoError("--needs-owner and --clear-needs-owner cannot be combined", 2)
+
     def fn(records, today_):
         r = _find(records, item_id)
+        if needs_owner is not None and r.status != "open":
+            raise TodoError(f"{item_id} is {r.status}; only an open item can need the owner", 1)
         kept = [] if clear_details else r.details  # clearing comes before the additions
         new_title, details, parsed = validate_item(
             r.title if title is None else title, kept + add_details,
@@ -144,6 +165,10 @@ def cmd_edit(cfg: WikiConfig, tree, item_id: str, title: str | None, add_details
         for c in parsed:
             if c not in r.done_when:
                 r.done_when.append(c)
+        if clear_needs_owner:
+            r.needs_owner = None
+        if needs_owner is not None:
+            r.needs_owner = _needs_owner(cfg, r.title, needs_owner, today)
         return records
 
     return _strict(cfg, tree, Change(f"todo: edit {item_id}", fn),
@@ -199,3 +224,43 @@ def cmd_list(cfg: WikiConfig, tree, include_done: bool, as_json: bool,
         records = loads(text)
     return [r for r in records
             if (include_done or r.status != "done") and (project is None or text is None or r.project == project)]
+
+
+def cmd_show(cfg: WikiConfig, tree, item_id: str) -> Record:
+    if cfg.public_only:
+        raise TodoError("todo show is not available on a public_only wiki", code=2)
+    try:
+        _, files = tree.head()
+    except StoreError as e:
+        raise TodoError(f"GitHub: {e}") from None
+    text = files.get(JSONL)
+    if text is None:
+        raise TodoError(MIGRATE_FIRST, 1)
+    return _find(loads(text), item_id)
+
+
+def format_record(r: Record) -> str:
+    lines = [f"id: {r.id}", f"title: {r.title}", f"project: {r.project}",
+             f"created: {r.created}", f"source: {r.source}", f"status: {r.status}"]
+    if r.suggestion:
+        s = r.suggestion
+        refused = " (rejected)" if s.get("rejected") else " (expired)" if s.get("expired") else ""
+        lines.append(f"suggestion{refused}: {s.get('at', '')}: {s.get('reason', '')}")
+        if s.get("evidence"):
+            lines.append(f"evidence: {s['evidence']}")
+    if r.closed:
+        c = r.closed
+        lines.append(f"closed: {c.get('at', '')} by {c.get('by', '')}: {c.get('reason', '')}")
+    if r.needs_owner:
+        n = r.needs_owner
+        lines.append(f"needs owner: {n.get('at', '')} by {n.get('by', '')}: {n.get('question', '')}")
+    if r.details:
+        lines.append("details:")
+        lines += [f"  - {d}" for d in r.details]
+    if r.done_when:
+        lines.append("checks:")
+        for c in r.done_when:
+            kind = "pr" if "pr" in c else "issue"
+            state = f" ({c['state']})" if c.get("state") else ""
+            lines.append(f"  - {kind}:{c.get(kind, '')}{state}")
+    return "\n".join(lines) + "\n"

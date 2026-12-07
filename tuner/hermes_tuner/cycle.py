@@ -367,6 +367,8 @@ class _Cycle(DraftSteps):
                 continue
             try:
                 sig = self._harm(rec, shadow, before=shadow.started_at)
+                if sig is None and self._trip_harm(rec, [shadow], shadow.started_at):
+                    sig = "server_tripped"
             except HistoryUnavailable as exc:
                 self.err(f"harm check {rec.id}: {type(exc).__name__}: {exc}")
                 sig = None
@@ -432,19 +434,8 @@ class _Cycle(DraftSteps):
         propagate."""
         if not policy.HARM_CHECKS or rec.kind not in JOB_KINDS | GLOBAL_KINDS:
             return None
-        low = before - trial.BASELINE_DAYS * DAY
-        if rec.kind in JOB_KINDS:
-            def same(s: Session) -> bool:
-                return s.job_id == rec.target
-        else:
-            group = _run_group(run)
-
-            def same(s: Session) -> bool:
-                return _global_run(s) and _run_group(s) == group
-        rates = tuple(
-            harm.error_rate(self.history.call_results(s.id)) for s in self.sessions
-            if same(s) and s.calls and s.job_id not in self.shadow_ids
-            and low <= s.started_at < before)
+        rates = tuple(harm.error_rate(self.history.call_results(s.id))
+                      for s in self._baseline_sessions(rec, run, before))
         try:
             payload = self.ledger.fix(rec.id).payload
         except (OSError, ValueError, TypeError):
@@ -473,6 +464,58 @@ class _Cycle(DraftSteps):
             tools=self._live_tools() | self._registered_tools(), fix_text="\n".join(leaves))
         found = harm.signals(evidence, harm.Baseline(error_rates=rates, outage=outage))
         return found[0] if found else None
+
+    def _baseline_sessions(self, rec: FixRecord, run: Session, before: float
+                           ) -> list[Session]:
+        """The harm baseline for `run` of fix `rec`: runs (not shadows) with tool calls
+        that started in the BASELINE_DAYS before `before`; the target job's own for a job
+        fix; for a config or skill fix, the runs in the same group as `run` (all chats,
+        or one job)."""
+        low = before - trial.BASELINE_DAYS * DAY
+        if rec.kind in JOB_KINDS:
+            def same(s: Session) -> bool:
+                return s.job_id == rec.target
+        else:
+            group = _run_group(run)
+
+            def same(s: Session) -> bool:
+                return _global_run(s) and _run_group(s) == group
+        return [s for s in self.sessions
+                if same(s) and s.calls and s.job_id not in self.shadow_ids
+                and low <= s.started_at < before]
+
+    def _other_fix_live(self, s: Session, rec_id: str) -> bool:
+        """True when a fix other than `rec_id` that could be blamed for run `s` was live
+        when it started and not decided before it: a config or skill fix, or a job fix on
+        the run's job. Judged on the run's time, as _owned_by_job_change is."""
+        return any(r.id != rec_id and r.live_from is not None
+                   and r.live_from < s.started_at
+                   and (r.decided_at is None or r.decided_at > s.started_at)
+                   and (r.kind in GLOBAL_KINDS
+                        or (r.kind in JOB_KINDS and r.target == s.job_id))
+                   for r in self.ledger.records)
+
+    def _trip_harm(self, rec: FixRecord, runs: list[Session], before: float) -> bool:
+        """server_tripped, judged per run group: True when some group's `runs` trip
+        clearly more often than its baseline (harm.trip_breach). The baseline is
+        _baseline_sessions before `before`, less runs another live fix could be blamed
+        for. A job fix's runs are one group; a config or skill fix's are grouped by
+        _run_group. Lets HistoryUnavailable propagate."""
+        if not policy.HARM_CHECKS or not runs:
+            return False
+        groups: dict[str, list[Session]] = {}
+        for r in runs:
+            groups.setdefault("" if rec.kind in JOB_KINDS else _run_group(r), []).append(r)
+        for group in groups.values():
+            trial_trips = [harm.tripped(self.history.call_results(r.id)) for r in group]
+            if not any(trial_trips):
+                continue
+            base = [harm.tripped(self.history.call_results(s.id))
+                    for s in self._baseline_sessions(rec, group[0], before)
+                    if not self._other_fix_live(s, rec.id)]
+            if harm.trip_breach(base, trial_trips):
+                return True
+        return False
 
     def _reduced_in(self, fix_id: str, shadow: Session) -> bool:
         """True when the plugin logged a reduction (a line with "after") by fix
@@ -697,7 +740,8 @@ class _Cycle(DraftSteps):
         and only once the job has run since that run started and no later run of the job
         (one with no tool calls, left out of `runs`) could have set it. Outage means a
         job in error outside the change's own jobs (its target; for a config or skill
-        fix, every editable job). A bridge or state.db
+        fix, every editable job). server_tripped is judged after the per-run signals, per
+        run group against the group's baseline (harm.trip_breach). A bridge or state.db
         failure is logged and leaves the signals that need no bridge, or none."""
         if rec.kind in GLOBAL_KINDS:
             runs = [r for r in runs if not self._owned_by_job_change(r)]
@@ -736,6 +780,8 @@ class _Cycle(DraftSteps):
                 sig = self._harm(rec, run, rec.live_from, status, delivery_failed, outage)
                 if sig is not None:
                     return sig
+            if self._trip_harm(rec, runs, rec.live_from):
+                return "server_tripped"
         except HistoryUnavailable as exc:
             self.err(f"harm check {rec.id}: {type(exc).__name__}: {exc}")
         return None

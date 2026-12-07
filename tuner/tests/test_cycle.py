@@ -3095,3 +3095,156 @@ def test_skill_trial_harm_leaves_an_owner_edit_alone(env):
     run_cycle(env, FakeBridge(jobs=jobs()), NOW + 2 * DAY)
     assert Ledger.load(env.root).get(fix.id).state == "owner_changed"
     assert skill.read_text() == "---\nname: notes\n---\nowner's own edit\n"
+
+
+# --- server_tripped against the run group's baseline (spec 2026-12-03) -----------------
+
+def trip_on(runs, tripped_days):
+    """Copies of `runs` with TRIPPED appended to the calls of those that started on one
+    of `tripped_days` (days before NOW's date, as triage_runs counts them)."""
+    out = []
+    for r in runs:
+        day = round((NOW - 3 * 3600 + 7 * 3600 - r["started_at"]) / DAY)
+        out.append(dict(r, calls=list(r["calls"]) + TRIPPED) if day in tripped_days else r)
+    return out
+
+
+def flaky_triage(days, tripped_days):
+    """triage_runs over `days`, with TRIPPED appended to the runs in `tripped_days`."""
+    return trip_on(triage_runs(days), tripped_days)
+
+
+def other_config(env, state="rolled_back", live_from=NOW - 3.5 * DAY,
+                 decided_at=NOW - 0.5 * DAY, applied=True):
+    """A second config change, live from `live_from` until `decided_at` (None: still
+    live). Its runs say nothing about the change being judged."""
+    fix = Fix("20261011-dddd0009", "config", "other.key", {"key": "other.key", "value": 1},
+              "schema_lookup:other")
+    add_record(env, FixRecord(fix.id, "config", "other.key", fix.candidate_key, state,
+                              live_from, applied_at=live_from if applied else None,
+                              live_from=live_from, decided_at=decided_at), fix)
+    return fix
+
+
+def clean_chats(n=6):
+    return [chat(NOW - d * DAY, [(GET, {"message_id": "m"}, "b")]) for d in range(1, n + 1)]
+
+
+def test_global_trial_survives_a_trip_the_briefing_has_on_its_own(env):
+    """Triage tripped on 3 of its 10 baseline days; one tripped triage run in the trial.
+    Catches: the cycle still rolling back on a single trip in a group that trips anyway."""
+    fix = config_trial(env, applied_days_ago=0)
+    build(env, flaky_triage(range(1, 11), {1, 2, 3}) + [later_run(TRIPPED, day=1)])
+    run_cycle(env, FakeBridge(jobs=jobs(), config={CFG_KEY: 0.7}), NOW + 2 * DAY)
+    rec = Ledger.load(env.root).get(fix.id)
+    assert rec.state == "trial", rec.reason
+
+
+def test_baseline_leaves_out_runs_under_another_fix(env):
+    """The 3 baseline trips all ran while another config change was live, so the
+    baseline is the 7 clean runs and the first trial trip rolls back.
+    Catches: dropping the other-fix exclusion."""
+    fix = config_trial(env, applied_days_ago=0)
+    other_config(env)
+    build(env, flaky_triage(range(1, 11), {1, 2, 3}) + [later_run(TRIPPED, day=1)])
+    run_cycle(env, FakeBridge(jobs=jobs(), config={CFG_KEY: 0.7}), NOW + 2 * DAY)
+    rec = Ledger.load(env.root).get(fix.id)
+    assert (rec.state, rec.reason) == ("rolled_back", "harm: server_tripped (early)")
+
+
+def test_undecided_other_fix_still_excludes_its_runs(env):
+    """The other change went live and was never decided (judge_trials skips it: no
+    applied_at). Catches: decided_at None treated as "not live"."""
+    fix = config_trial(env, applied_days_ago=0)
+    other_config(env, state="trial", decided_at=None, applied=False)
+    build(env, flaky_triage(range(1, 11), {1, 2, 3}) + [later_run(TRIPPED, day=1)])
+    run_cycle(env, FakeBridge(jobs=jobs(), config={CFG_KEY: 0.7}), NOW + 2 * DAY)
+    rec = Ledger.load(env.root).get(fix.id)
+    assert (rec.state, rec.reason) == ("rolled_back", "harm: server_tripped (early)")
+
+
+def test_job_fix_baseline_leaves_out_runs_under_a_config_fix(env):
+    """A job fix on triage whose 3 baseline trips (days 2-4) ran under a config change.
+    Without the exclusion the baseline is 3/28 and one trip does not breach; with it
+    the baseline is clean and the first trial trip rolls back.
+    Catches: excluding only job fixes on the same target, not global ones."""
+    fix, bridge = job_prompt_trial(env)
+    env.db.unlink()
+    build(env, trip_on(SETUP_SESSIONS[env.root], {2, 3, 4}) + [later_run(TRIPPED, day=1)])
+    other_config(env, live_from=NOW - 4 * DAY, decided_at=NOW - 1.5 * DAY)
+    run_cycle(env, bridge, NOW + 2 * DAY)
+    rec = Ledger.load(env.root).get(fix.id)
+    assert (rec.state, rec.reason) == ("rolled_back", "harm: server_tripped (early)")
+
+
+def test_chat_trip_with_a_clean_chat_baseline_rolls_back(env):
+    """Six clean chats before the change, one tripped chat after it.
+    Catches: a zero baseline handled by the rate branch (TRIP_MIN would block it)."""
+    fix = config_trial(env, applied_days_ago=0)
+    build(env, clean_chats() + [chat(NOW + DAY, TRIPPED)])
+    run_cycle(env, FakeBridge(jobs=jobs(), config={CFG_KEY: 0.7}), NOW + 2 * DAY)
+    rec = Ledger.load(env.root).get(fix.id)
+    assert (rec.state, rec.reason) == ("rolled_back", "harm: server_tripped (early)")
+
+
+def test_chat_trip_judged_against_chats_not_the_flaky_briefing(env):
+    """Triage tripped on 3 of its 10 baseline days, chats never did. The trial has a
+    clean triage run, then one tripped chat: the chat group's clean baseline rolls it
+    back. Catches: trial runs pooled into one group (the chat trip would be judged
+    against triage's 3/10 and kept by TRIP_MIN)."""
+    fix = config_trial(env, applied_days_ago=0)
+    build(env, flaky_triage(range(1, 11), {1, 2, 3}) + clean_chats()
+          + [later_run([], day=1), chat(NOW + 1.5 * DAY, TRIPPED)])
+    run_cycle(env, FakeBridge(jobs=jobs(), config={CFG_KEY: 0.7}), NOW + 2 * DAY)
+    rec = Ledger.load(env.root).get(fix.id)
+    assert (rec.state, rec.reason) == ("rolled_back", "harm: server_tripped (early)")
+
+
+def test_trip_rule_respects_harm_checks_switch(env, monkeypatch):
+    """Catches: the trip rule ignoring policy.HARM_CHECKS."""
+    monkeypatch.setattr(policy, "HARM_CHECKS", False)
+    fix = config_trial(env, applied_days_ago=0)
+    build(env, clean_chats() + [chat(NOW + DAY, TRIPPED)])
+    run_cycle(env, FakeBridge(jobs=jobs(), config={CFG_KEY: 0.7}), NOW + 2 * DAY)
+    assert Ledger.load(env.root).get(fix.id).state == "trial"
+
+
+@pytest.mark.parametrize("tripped_days, state", [(set(), "shadow_failed"), ({2, 3, 4}, "trial")],
+                         ids=["clean_baseline", "flaky_baseline"])
+def test_shadow_trip_judged_against_the_job_baseline(env, tripped_days, state):
+    """A shadow that trips once. Against a clean baseline it fails for harm; against a
+    baseline that trips 3 times in 28 it goes on to the comparison and goes live.
+    Catches: the shadow path not calling the trip rule (first row), or still using a
+    per-run check (second row)."""
+    fix = shadow_setup(env, old_mod=[(MOD, {"message_id": "m2", "add_label_ids": ["TRASH"]}, "ok")],
+                       new_mod=[{"message_id": "m2", "add_label_ids": ["TRASH"]}],
+                       extra_calls=TRIPPED, base_runs=flaky_triage(range(2, 30), tripped_days))
+    run_cycle(env, FakeBridge(jobs=jobs()), NOW)
+    rec = Ledger.load(env.root).get(fix.id)
+    assert rec.state == state, rec.reason
+    if state == "shadow_failed":
+        assert rec.reason == "harm: server_tripped"
+
+
+def test_trip_rule_history_failure_is_logged(env, monkeypatch):
+    """A baseline chat reads once (the per-run check's error rates) and fails after
+    that, so state.db fails inside the trip rule. Catches: the trip call outside the
+    try (Cycle._step then logs "judge_trials: unexpected ..." with no harm check line),
+    or a rollback when the baseline cannot be read."""
+    fix = config_trial(env, applied_days_ago=0)
+    trial_chat = chat(NOW + DAY, TRIPPED)
+    build(env, clean_chats() + [trial_chat])
+    real = History.call_results
+    reads: dict[str, int] = {}
+
+    def call_results(self, session_id):
+        reads[session_id] = reads.get(session_id, 0) + 1
+        if session_id != trial_chat["id"] and reads[session_id] > 1:
+            raise HistoryUnavailable("database is locked")
+        return real(self, session_id)
+
+    monkeypatch.setattr(History, "call_results", call_results)
+    report = run_cycle(env, FakeBridge(jobs=jobs(), config={CFG_KEY: 0.7}), NOW + 2 * DAY)
+    assert Ledger.load(env.root).get(fix.id).state == "trial"
+    assert any(e.startswith(f"harm check {fix.id}: HistoryUnavailable") for e in report.errors)
+    assert not any(e.startswith("judge_trials:") for e in report.errors), report.errors

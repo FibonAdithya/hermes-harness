@@ -1,7 +1,14 @@
+import json
+from pathlib import Path
+
 import pytest
 
 from hermes_wiki import todorecords as tr
 from hermes_wiki.todos import TodoError, TodoRejected
+
+FIXTURES = Path(__file__).parent / "fixtures"
+GOOD = {"question": "Which seed?", "by": "ra-night", "at": "2026-12-02"}
+BASE = dict(id="abc123", title="t", details=[], project="p", created="2026-12-01", source="s")
 
 
 def rec(i, **kw):
@@ -142,3 +149,61 @@ def test_loads_accepts_valid_closed_and_suggestion():
     rs.append(rec("cccccc", suggestion={"at": "2026-11-01", "rejected": True}))
     assert tr.loads(tr.dumps(rs)) == rs
     # catches over-strict validation refusing a check/agent/owner close or an open item's old suggestion
+
+
+def test_dumps_omits_unset_needs_owner():
+    assert "needs_owner" not in tr.dumps([rec("abc123")])
+    # catches: dumps writing "needs_owner": null (Review Focus 1)
+
+
+def test_existing_file_round_trips_byte_for_byte():
+    text = (FIXTURES / "agent-todos-sample.jsonl").read_text()
+    assert tr.dumps(tr.loads(text)) == text
+    # catches: any change to key order, escaping, or an added key on old records
+
+
+def test_needs_owner_round_trips():
+    [r] = tr.loads(json.dumps({**BASE, "needs_owner": GOOD}) + "\n")
+    assert r.needs_owner == GOOD
+    assert json.loads(tr.dumps([r]))["needs_owner"] == GOOD
+    # catches: field not loaded, or dropped on dump for open items
+
+
+def test_null_needs_owner_loads_as_unset():
+    [r] = tr.loads(json.dumps({**BASE, "needs_owner": None}) + "\n")
+    assert r.needs_owner is None and "needs_owner" not in tr.dumps([r])
+    # catches: null rejected as "not an object"
+
+
+def test_question_300_chars_loads():
+    [r] = tr.loads(json.dumps({**BASE, "needs_owner": {**GOOD, "question": "q" * 300}}) + "\n")
+    assert len(r.needs_owner["question"]) == 300
+    # catches: `>= 300` instead of `> 300` at load
+
+
+@pytest.mark.parametrize("bad", [
+    "x", {"question": "", "by": "a", "at": "2026-12-02"}, {"question": "   ", "by": "a", "at": "2026-12-02"},
+    {"question": "q" * 301, "by": "a", "at": "2026-12-02"}, {"question": 5, "by": "a", "at": "2026-12-02"},
+    {"question": "q", "by": "", "at": "2026-12-02"}, {"question": "q", "by": "b" * 41, "at": "2026-12-02"},
+    {"question": "q", "by": "a", "at": "12/02"}, {"question": "q", "by": "a"},
+    {"question": "q", "by": "a", "at": "2026-13-45"},
+    {"question": "q", "by": "a", "at": "2026-12-02", "extra": 1}])
+def test_bad_needs_owner_rejected(bad):
+    with pytest.raises(TodoError, match="needs_owner"):
+        tr.loads(json.dumps({**BASE, "needs_owner": bad}) + "\n")
+    # each case catches deleting one shape rule
+
+
+def test_by_40_chars_loads():
+    [r] = tr.loads(json.dumps({**BASE, "needs_owner": {**GOOD, "by": "b" * 40}}) + "\n")
+    assert len(r.needs_owner["by"]) == 40
+    # catches: `< 40` instead of `<= 40` for the by limit
+
+
+def test_needs_owner_dropped_on_done_kept_on_suggested():
+    done = {**BASE, "status": "done", "closed": {"at": "2026-12-02", "by": "agent"}, "needs_owner": GOOD}
+    sugg = {**BASE, "id": "abc124", "status": "suggested", "suggestion": {"at": "2026-12-02"}, "needs_owner": GOOD}
+    out = tr.dumps(tr.loads(json.dumps(done) + "\n" + json.dumps(sugg) + "\n")).splitlines()
+    assert "needs_owner" not in json.loads(out[0])
+    assert json.loads(out[1])["needs_owner"] == GOOD
+    # catches: the drop rule being `status != "open"` (loses the flag on suggestion) or absent
