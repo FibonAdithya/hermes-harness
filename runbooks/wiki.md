@@ -530,7 +530,9 @@ Setup (owner, GitHub > Settings > Developer settings > Fine-grained tokens):
    prints a sha (an unreferenced blob, which GitHub garbage-collects).
 
 Both tokens were set up and checked on 2026-11-25 (see "Agent todos" in the
-Rollout log). When either token is rotated, set the same permissions on the new
+Rollout log). Earlier that day, before step 1 was done, the mirror token got
+HTTP 403 on `repos/FibonAdithya/research-assistant/pulls/7`; at 13:41 it read
+that PR. When either token is rotated, set the same permissions on the new
 one.
 
 **Reminder or todo item.** Anything tied to a time goes through `remind-owner`.
@@ -697,7 +699,7 @@ re-measured on 2026-11-25.
 | check | result | MEASURED/ESTIMATED | command | when |
 |---|---|---|---|---|
 | laptop CLI and migration | laptop CLI at `c6e5c7a`; `todo migrate` landed as wiki `ded8b5e` (54 items, 41 open, 13 done) | recorded 2026-11-19, not re-measured | `hermes-wiki todo migrate` | 2026-11-19 |
-| agent rules | `~/.claude/CLAUDE.md` "Todo items" given the PR #60 rules: check `todo list` before adding, `--done-when` only when the event finishes the item, close other sessions' items, `rm` duplicates, `reopen` rejected suggestions. Before this, 0 of the 13 items added after migration had a check | MEASURED | `grep done-when ~/.claude/CLAUDE.md`; count of `done_when` on items created after 2026-11-19 | 2026-11-25 |
+| agent rules | `~/.claude/CLAUDE.md` "Todo items" given the PR #60 rules: check `todo list` before adding, `--done-when` only when the event finishes the item, close other sessions' items, `rm` duplicates, `reopen` rejected suggestions. Before this, 0 of the 14 items added after the migration commit had a check (13 created after 2026-11-19, plus `0c5fac` created on 2026-11-19 after `ded8b5e`; the test item `e59a3a` is excluded) | MEASURED | `grep done-when ~/.claude/CLAUDE.md`; `done_when` on items in `agent-todos.jsonl` at `d88c909^` that are absent at `ded8b5e` | 2026-11-25 |
 | droplet code | PR #62 merged as `2f52b1b` 12:56; `harness-pull` logged `deployed 2f52b1b` | MEASURED | `journalctl --user -u harness-pull` | 2026-11-25 13:02 |
 | precheck | with no `~/.hermes/gh-wiki`: rc 1, `FATAL: no wiki write token in /home/hermes/.hermes/gh-wiki/hosts.yml ...`, nothing read | MEASURED | `~/.local/bin/todo-nightly.sh` | 2026-11-25, between 13:02 and 13:20 |
 | box | the bot's own ask could not run (`deploy ask: cannot read the box's deploy stamp: unknown verb: deployed`, box at `195a042`), so `deploy 2f52b1b` was refused twice with no request waiting. Deployed through `request_deploy`: stamp `~/.local/share/harness-deployed.sha` = `2f52b1b`; `todo add --help` lists `--done-when`; `todo list` refused (`public_only`) | MEASURED | approvals journal; `ssh tig-adi '~/.local/bin/hermes-wiki todo add --help'` | 2026-11-25 13:20 |
