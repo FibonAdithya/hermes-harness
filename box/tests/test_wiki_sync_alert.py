@@ -3,10 +3,16 @@
 A stub `docker` and a guard `hermes` (exit 97) come first on PATH, so no test can
 reach a real one. The logging stub `hermes` is $HOME/.local/bin/hermes, which only
 the wrapper's remind-owner call puts on PATH.
+
+The writer tests give the wrapper a Unix stream socket as stdout and stderr, which
+is what a systemd unit gets, and read the pid of the process behind each write the
+way journald does (SO_PASSCRED).
 """
 import json
 import os
 import shutil
+import socket
+import struct
 import subprocess
 from pathlib import Path
 
@@ -19,7 +25,7 @@ DOCKER = """#!/usr/bin/env bash
 python3 -c 'import json,sys; print(json.dumps(sys.argv[1:]))' "$@" >> "$DOCKER_LOG"
 rc=$(cat "$DOCKER_RC")
 case "$rc" in
-  0) echo pushed ;;
+  0) echo pushed; printf '%s' "${STDOUT_TAIL:-}" ;;
   3) echo "Auto-merging alpha.md" >&2
      for i in $(seq 1 "${N_CONFLICTS:-1}"); do
        echo "CONFLICT (content): Merge conflict in page$i.md" >&2
@@ -74,6 +80,29 @@ class Box:
                            capture_output=True, text=True, timeout=30)
         assert "guard hermes reached" not in r.stderr
         return r
+
+    def run_on_socket(self, rc):
+        """Run with stdout and stderr on one Unix stream socket. Returns the wrapper's
+        exit status and pid, and (writer pid, text) for each write that arrived."""
+        self.docker_rc.write_text(str(rc))
+        rd, wr = socket.socketpair(socket.AF_UNIX, socket.SOCK_STREAM)
+        with rd, wr:
+            rd.setsockopt(socket.SOL_SOCKET, socket.SO_PASSCRED, 1)
+            rd.settimeout(30)
+            p = subprocess.Popen(["bash", str(SCRIPT)], env=self.env,
+                                 stdin=subprocess.DEVNULL, stdout=wr, stderr=wr)
+            wr.close()
+            writes = []
+            while True:
+                data, anc, _flags, _addr = rd.recvmsg(
+                    65536, socket.CMSG_SPACE(struct.calcsize("3i")))
+                if not data:
+                    break
+                (cred,) = [d for level, kind, d in anc
+                           if level == socket.SOL_SOCKET and kind == socket.SCM_CREDENTIALS]
+                writes.append((struct.unpack("3i", cred)[0], data.decode()))
+            status = p.wait(timeout=30)
+        return status, p.pid, writes
 
     def calls(self):
         if not self.hermes_log.exists():
@@ -226,6 +255,39 @@ def test_missing_wiki_repo_counts_as_failed_run(tmp_path):
     assert not b.docker_log.exists()
     assert len(b.calls()) == 1
     assert "FATAL: wiki repo missing" in b.messages()[0]
+
+
+@pytest.mark.parametrize("rc, repo, expected", [
+    (0, True, ["pushed"]),
+    (3, True, ["Auto-merging alpha.md",
+               "CONFLICT (content): Merge conflict in page1.md",
+               "FATAL: rebase conflict, not pushed"]),
+    (1, True, ["fatal: unable to access remote",
+               "FATAL: pull failed (see git's error above), not pushed"]),
+    (1, False, None),
+])
+def test_the_wrapper_itself_writes_the_output(tmp_path, rc, repo, expected):
+    # journald finds a line's unit from the cgroup of the process that wrote it. In a
+    # user unit, a writer that has exited by then (cat, tee) gets no unit, and its
+    # lines are missing from `journalctl --user -u hermes-wiki-sync`. The wrapper is
+    # the unit's main process, so every line must come from its own pid.
+    b = Box(tmp_path)
+    if not repo:
+        shutil.rmtree(b.repo.parent)
+        expected = [f"FATAL: wiki repo missing at {b.repo.parent}"]
+    status, pid, writes = b.run_on_socket(rc)
+    assert status == rc
+    assert "".join(text for _, text in writes).splitlines() == expected
+    assert [(w, text) for w, text in writes if w != pid] == []
+
+
+@pytest.mark.parametrize("tail", ["last line, no newline", "  two  spaces \\n a\\tb\\", "\n\n"])
+def test_stdout_is_the_containers_byte_for_byte(tmp_path, tail):
+    b = Box(tmp_path)
+    r = b.run(0, STDOUT_TAIL=tail)
+    assert r.returncode == 0
+    assert r.stdout == "pushed\n" + tail
+    assert r.stderr == ""
 
 
 def test_docker_gets_todays_arguments(tmp_path):
