@@ -24,7 +24,7 @@ err="$tmp/err"
 
 if [ ! -d "$SBX/hermes-wiki/.git" ]; then
   : > "$out"
-  echo "FATAL: wiki repo missing at $SBX/hermes-wiki" | tee "$err" >&2
+  echo "FATAL: wiki repo missing at $SBX/hermes-wiki" > "$err"
   rc=1
 else
   rc=0
@@ -34,9 +34,20 @@ else
     -e HOME=/root \
     hermes-sandbox:latest \
     bash /opt/wiki-git-sync.sh /root/hermes-wiki >"$out" 2>"$err" || rc=$?
-  cat "$out"
-  cat "$err" >&2
 fi
+
+# Print a file byte for byte with builtins, so that this shell is the process that
+# writes it. journald finds a line's unit from the cgroup of the process that wrote
+# the line. In a user unit a writer that has already exited (cat, tee) gets no unit,
+# so its lines are missing from `journalctl --user -u hermes-wiki-sync`. This shell
+# is the unit's main process, and its lines keep the unit.
+emit() {
+  local line
+  while IFS= read -r line; do printf '%s\n' "$line"; done < "$1"
+  printf '%s' "$line" # a last line that has no newline
+}
+emit "$out"
+emit "$err" >&2
 
 # Send a message to the owner; returns remind-owner's status. Its stdout goes to
 # stderr so the run's stdout stays the container's. The unit's PATH lacks hermes.
