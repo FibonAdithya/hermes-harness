@@ -91,7 +91,7 @@ def test_conflict_aborts_without_push(repos, env):
     outside_sha = git(outside, env, "rev-parse", "HEAD")
     (droplet / "alpha.md").write_text("one\nDROPLET\nthree\n")
     r = run(droplet, env)
-    assert r.returncode == 1
+    assert r.returncode == 3
     assert "FATAL: rebase conflict" in r.stderr
     assert git(origin, env, "rev-parse", "main") == outside_sha
     gd = droplet / ".git"
@@ -129,7 +129,7 @@ def test_rebase_in_progress_leaves_work_alone(repos, env):
     assert stuck.returncode != 0
     (droplet / "new-page.md").write_text("fresh\n")
     r = run(droplet, env)
-    assert r.returncode == 1
+    assert r.returncode == 3
     assert "in progress" in r.stderr
     assert (droplet / "new-page.md").exists()
     assert (droplet / ".git" / "rebase-merge").exists() or (droplet / ".git" / "rebase-apply").exists()

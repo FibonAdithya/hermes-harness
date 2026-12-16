@@ -655,11 +655,19 @@ line in `wiki/units/hermes-wiki-repos.service` and rerun the installer.
   scanner import failure after a Hermes upgrade means the function was renamed;
   update `load_scanner` in `droplet/wiki-worklist.py`.
 - **Sync fails** with `FATAL: rebase conflict, not pushed`: a page edit on the
-  droplet conflicts with an outside commit. Only the curator edits pages, so
-  this should not happen; resolve it in the sandbox checkout by hand. While
-  the rebase is open, each timer run exits with `FATAL: rebase or merge in
-  progress` and leaves the checkout alone; the next run after you finish
-  pushes. `FATAL: pull failed` is a network or auth error, not a conflict.
+  droplet conflicts with an outside commit. Resolve it in the sandbox checkout
+  by hand; nothing resolves it automatically. While the rebase is open, each
+  timer run exits with `FATAL: rebase or merge in progress` and leaves the
+  checkout alone; the next run after you finish pushes. Both exit 3. `FATAL:
+  pull failed` (exit 1) is a network or auth error, not a conflict.
+  `hermes-wiki-sync.sh` counts failed runs in `~/.hermes/state/wiki-sync-failing`
+  and sends one Telegram alert per streak (through `remind-owner.sh`, about a
+  minute later): on the first exit-3 run, or at the 4th failed run in a row of
+  any kind (including `wiki repo missing` and docker errors). The alert names
+  the last `FATAL` line, the run's `CONFLICT` lines and when the streak began.
+  If the alert cannot be sent, the next failed run tries again. The first good
+  run after an alert sends `Wiki sync on the droplet recovered after N failed
+  run(s).` and deletes the state file.
 
 ## Rollout log
 
