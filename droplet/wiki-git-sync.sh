@@ -3,6 +3,8 @@
 # hermes-sandbox container (git credentials live in its home). Argument: repo dir.
 # Never force-pushes; on a rebase conflict it aborts and leaves the snapshot
 # commit local so the next run can retry once the conflict is resolved.
+# Exit 3: only a person can fix it (rebase conflict, rebase or merge in progress);
+# exit 1: anything else, which the next run may get past on its own.
 set -euo pipefail
 
 cd "${1:?usage: wiki-git-sync.sh <repo dir>}"
@@ -19,7 +21,7 @@ in_progress() {
 # snapshot conflict markers, and aborting would throw the snapshot away. Leave it alone.
 if in_progress; then
   echo "FATAL: rebase or merge in progress; finish or abort it by hand, not pushed" >&2
-  exit 1
+  exit 3
 fi
 
 # Generated files: only the todo commands and the nightly job write them, through GitHub.
@@ -50,9 +52,9 @@ if ! git pull -q --rebase --autostash origin main; then
   if in_progress; then
     git rebase --abort 2>/dev/null || true
     echo "FATAL: rebase conflict, not pushed" >&2
-  else
-    echo "FATAL: pull failed (see git's error above), not pushed" >&2
+    exit 3
   fi
+  echo "FATAL: pull failed (see git's error above), not pushed" >&2
   exit 1
 fi
 
