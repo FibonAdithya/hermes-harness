@@ -10,6 +10,8 @@ import shutil
 import subprocess
 from pathlib import Path
 
+import pytest
+
 DROPLET = Path(__file__).resolve().parents[2] / "droplet"
 SCRIPT = DROPLET / "hermes-wiki-sync.sh"
 
@@ -23,6 +25,7 @@ case "$rc" in
        echo "CONFLICT (content): Merge conflict in page$i.md" >&2
      done
      echo "FATAL: rebase conflict, not pushed" >&2 ;;
+  125) echo "docker: Error response from daemon: No such image" >&2 ;;
   *) echo "fatal: unable to access remote" >&2
      echo "FATAL: pull failed (see git's error above), not pushed" >&2 ;;
 esac
@@ -118,6 +121,43 @@ def test_conflict_lines_are_capped_at_ten(tmp_path):
     lines = msg.splitlines()
     assert sum(1 for x in lines if x.startswith("CONFLICT")) == 10
     assert "(+3 more)" in lines
+
+
+@pytest.mark.parametrize("n, more", [(10, []), (11, ["(+1 more)"])])
+def test_more_line_starts_at_the_eleventh_conflict(tmp_path, n, more):
+    b = Box(tmp_path)
+    b.run(3, N_CONFLICTS=str(n))
+    (msg,) = b.messages()
+    lines = msg.splitlines()
+    assert [x for x in lines if x.startswith("CONFLICT")] == [
+        f"CONFLICT (content): Merge conflict in page{i}.md" for i in range(1, 11)]
+    assert [x for x in lines if x.startswith("(+")] == more
+
+
+def test_conflict_output_larger_than_a_pipe_buffer_still_alerts(tmp_path):
+    # 3000 CONFLICT lines are about 150 KB; a Linux pipe holds 64 KB. `head -n 10`
+    # stops reading after 10 lines, so whatever feeds it through a pipe is killed
+    # by SIGPIPE, and under `set -e -o pipefail` that would end the wrapper.
+    b = Box(tmp_path)
+    r = b.run(3, N_CONFLICTS="3000")
+    assert r.returncode == 3
+    assert len(b.calls()) == 1
+    (msg,) = b.messages()
+    lines = msg.splitlines()
+    assert sum(1 for x in lines if x.startswith("CONFLICT")) == 10
+    assert "(+2990 more)" in lines
+    count, _first, alerted = b.state.read_text().split()
+    assert (count, alerted) == ("1", "1")
+
+
+def test_no_fatal_line_reports_the_exit_status(tmp_path):
+    b = Box(tmp_path)
+    for _ in range(3):
+        assert b.run(125).returncode == 125
+    assert b.calls() == []
+    assert b.run(125).returncode == 125
+    (msg,) = b.messages()
+    assert msg.splitlines()[0] == "Wiki sync on the droplet is failing: exit status 125"
 
 
 def test_transient_alerts_at_fourth_run_only(tmp_path):

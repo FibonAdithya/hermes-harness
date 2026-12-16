@@ -76,7 +76,10 @@ if [ "$alerted" != 1 ] && { [ "$rc" -eq 3 ] || [ "$count" -ge "$alert_after" ]; 
   msg="Wiki sync on the droplet is failing: $fatal"
   if [ -n "$conflicts" ]; then
     n=$(printf '%s\n' "$conflicts" | wc -l)
-    msg+=$'\n'$(printf '%s\n' "$conflicts" | head -n 10)
+    # A here-string, not `printf | head`: head stops reading after 10 lines, so with
+    # more CONFLICT lines than a pipe holds (64 KB) printf would die of SIGPIPE and,
+    # under pipefail and -e, end this script before the alert and the state write.
+    msg+=$'\n'$(head -n 10 <<<"$conflicts")
     [ "$n" -le 10 ] || msg+=$'\n'"(+$((n - 10)) more)"
   fi
   msg+=$'\n'"failed runs: $count, first at $(date -u -d "@$first" '+%Y-%m-%d %H:%M UTC')"
