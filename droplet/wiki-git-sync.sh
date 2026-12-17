@@ -13,13 +13,15 @@ set -euo pipefail
 
 cd "${1:?usage: wiki-git-sync.sh <repo dir>}"
 repo=$PWD
-subindexes=':(glob)indexes/index-*.md'
+# The name of a generated subindex, the same rule as hermes_wiki.indexes. Any other file in
+# indexes/ (index-My_Notes.md, index-café.md, ...) is an ordinary page.
+subindex_re='indexes/index-[a-z0-9-]+\.md'
 
 # The generated indexes are on once HEAD holds a subindex (the migration commit adds them).
 # A substitution, not `| grep -q`: grep -q stops reading early, and pipefail would turn
 # git's SIGPIPE into "off".
 indexes_on() {
-  [ -n "$(git ls-tree --name-only HEAD indexes/ | grep -E '^indexes/index-[a-z0-9-]+\.md$')" ]
+  [ -n "$(git ls-tree -z --name-only HEAD indexes/ | LC_ALL=C grep -zxE "$subindex_re" | tr -d '\0')" ]
 }
 
 in_progress() {
@@ -58,11 +60,24 @@ done
 
 # No agent writes an index: put back HEAD's copies and drop new ones. Other files in indexes/ stay.
 if indexes_on; then
-  paths=("$subindexes")
-  if git cat-file -e HEAD:index.md 2>/dev/null; then paths+=(index.md); fi
-  if [ -n "$(git status --porcelain -uall -- "${paths[@]}")" ]; then
-    git restore --staged --worktree --source=HEAD -- "${paths[@]}"
-    git clean -qf -- "$subindexes"
+  # Names in HEAD or in the index or working tree (-z, so spaces and non-ASCII are safe).
+  # The process substitution's status is ignored: grep finds nothing when there are no names.
+  mapfile -d '' -t generated_paths < <({ git ls-tree -z --name-only HEAD index.md indexes/
+    git ls-files -z -co -- index.md indexes; } | LC_ALL=C grep -zxE "index\.md|$subindex_re" | sort -zu)
+  discarded=0
+  for p in "${generated_paths[@]}"; do
+    [ -n "$(git --literal-pathspecs status --porcelain -uall -- "$p")" ] || continue
+    if git cat-file -e "HEAD:$p" 2>/dev/null; then
+      git restore --staged --worktree --source=HEAD -- "$p"
+    elif [ "$p" != index.md ]; then
+      git rm -q --cached --ignore-unmatch -- "$p"
+      rm -f -- "$p"
+    else
+      continue
+    fi
+    discarded=1
+  done
+  if [ "$discarded" -ne 0 ]; then
     echo "discarded local edits to the generated indexes" >&2
   fi
 fi

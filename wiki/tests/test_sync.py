@@ -364,3 +364,85 @@ def test_undo_switches_the_generator_off(indexed, env):
     assert "indexes" not in git(origin, env, "ls-tree", "--name-only", "main").splitlines()
     assert not (droplet / "indexes").exists()
     # catches: a gate that uses the HEAD from before the pull
+
+
+# --- names that only look generated ---------------------------------------------------------
+
+
+def test_pages_named_like_subindexes_but_not_generated_are_kept(indexed, env):
+    origin, droplet, outside = indexed
+    outside_push(outside, env, "indexes/index-My_Notes.md", "tracked\n")
+    git(droplet, env, "pull", "-q", "origin", "main")
+    (droplet / "indexes/index-My_Notes.md").write_text("tracked, edited\n")
+    (droplet / "indexes/index-café.md").write_text("cafe\n")
+    (droplet / "indexes/index-2026.10.md").write_text("dots\n")
+    r = run(droplet, env)
+    assert r.returncode == 0, r.stderr
+    assert git(origin, env, "show", "main:indexes/index-My_Notes.md") == "tracked, edited"
+    assert git(origin, env, "show", "main:indexes/index-café.md") == "cafe"
+    assert git(origin, env, "show", "main:indexes/index-2026.10.md") == "dots"
+    # catches: a discard pathspec wider than the generated-name rule
+
+
+def test_page_moved_to_an_index_looking_name_is_kept(indexed, env):
+    origin, droplet, _ = indexed
+    git(droplet, env, "mv", "alpha.md", "indexes/index-Alpha.md")
+    r = run(droplet, env)
+    assert r.returncode == 0, r.stderr
+    assert "Alpha covers the deploy pipeline." in git(origin, env, "show", "main:indexes/index-Alpha.md")
+    # catches: a wide pathspec that reverts the staged rename and loses the page
+
+
+def test_symlinked_index_and_indexes_dir_are_replaced_by_real_files(indexed, env, tmp_path):
+    origin, droplet, _ = indexed
+    (droplet / "index.md").unlink()
+    (droplet / "index.md").symlink_to("alpha.md")
+    pages = tmp_path / "elsewhere"
+    pages.mkdir()
+    for f in (droplet / "indexes").iterdir():
+        f.rename(pages / f.name)
+    (droplet / "indexes").rmdir()
+    (droplet / "indexes").symlink_to(pages)
+    (droplet / "fresh.md").write_text(page_text("Fresh."))
+    r = run(droplet, env)
+    assert r.returncode == 0, r.stderr
+    tree = git(origin, env, "ls-tree", "-r", "main").splitlines()
+    modes = {line.split("\t")[1]: line.split()[0] for line in tree}
+    assert modes["index.md"] == "100644"
+    assert all(m == "100644" for n, m in modes.items() if n.startswith("indexes/"))
+    assert {"alpha.md", "fresh.md"} <= set(modes)
+    # guards: a symlink standing in for a generated path never reaches origin or costs a page
+
+
+def test_failed_push_of_indexes_is_repaired_by_the_next_run(indexed, env):
+    origin, droplet, outside = indexed
+    hook = origin / "hooks" / "pre-receive"
+    hook.write_text("#!/bin/sh\nexit 1\n")
+    hook.chmod(0o755)
+    (droplet / "fresh.md").write_text(page_text("Fresh."))
+    assert run(droplet, env).returncode == 1
+    hook.unlink()
+    outside_push(outside, env, "far.md", page_text("Far."))
+    r = run(droplet, env)
+    assert r.returncode == 0, r.stderr
+    files = git(origin, env, "ls-tree", "--name-only", "main").splitlines()
+    assert "fresh.md" in files and "far.md" in files
+    sub = git(origin, env, "show", "main:indexes/index-ops.md")
+    assert "[[fresh]] — Fresh." in sub and "[[far]] — Far." in sub
+    # guards: a push that fails once leaves no state the next run trips over
+
+
+def test_forged_subindex_is_not_pushed_when_generation_fails(indexed, env):
+    # With a working generator an untracked subindex is deleted as stale anyway, so the
+    # removal in the discard step only shows when generation fails.
+    origin, droplet, outside = indexed
+    git(outside, env, "rm", "-q", "TAGS.md")
+    git(outside, env, "commit", "-q", "-m", "drop tags")
+    git(outside, env, "push", "-q", "origin", "HEAD:main")
+    (droplet / "indexes/index-forged.md").write_text("forged\n")
+    (droplet / "indexes/index-staged.md").write_text("forged\n")
+    git(droplet, env, "add", "indexes/index-staged.md")
+    assert run(droplet, env).returncode == 1
+    files = git(origin, env, "ls-tree", "--name-only", "main", "indexes/").splitlines()
+    assert "indexes/index-forged.md" not in files and "indexes/index-staged.md" not in files
+    # catches: dropping the removal of matching files that HEAD lacks
