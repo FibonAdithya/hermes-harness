@@ -762,8 +762,8 @@ hermes-wiki indexes --root DIR --migrate
 If there is any problem, the command lists every problem, writes nothing and
 exits 1. Fix each listed problem in the live wiki (an `index.md` entry, a page or
 `TAGS.md`), then repeat with a new clone until it prints `migrated N pages`. One
-entry is known to need this: the one on line 285 (on 2026-12-17) has no dash after
-its link. Delete the clone without pushing it, because the real migration runs on
+entry needed this on 2026-12-17: one with no dash after its link, fixed before
+the migration. Delete the clone without pushing it, because the real migration runs on
 the droplet's own checkout.
 
 Then migrate on the droplet. The script stops the timer and waits for a running
@@ -875,15 +875,15 @@ All times UTC.
 
 | check | result | MEASURED/ESTIMATED | command | when |
 |---|---|---|---|---|
-| droplet code accepts a page with a `summary` | not done | — | — | — |
-| box code accepts a page with a `summary`; page count unchanged | not done | — | — | — |
-| laptop updated; `repos.md`, `repos-private.md` and `agent-todos.md` have a `summary` | not done | — | — | — |
-| `--migrate` on a fresh clone lists no problem | not done | — | — | — |
-| migration (wiki `HEAD` before it, and the migration commit) | not done | — | — | — |
-| every page is in at least one subindex; next sync is clean | not done | — | — | — |
-| box export names no private page in its indexes | not done | — | — | — |
-| live `CONVENTIONS.md` and curator prompt updated before the next 01:00 run (or the curator job paused) | not done | — | — | — |
-| other cron prompts and skills updated | not done | — | — | — |
+| droplet code accepts a page with a `summary` | `False` in the sandbox container, at 5fd7ff7 | MEASURED | `schema.is_private({"type": "topic", "tags": ["coding"], "summary": "x"}, {"coding"})` | 2026-12-17 21:29 |
+| box code accepts a page with a `summary`; page count unchanged | `False`, at 5fd7ff7; 300 pages exported, as before the deploy | MEASURED | same call in the box's `wiki/.venv`; count of `*.md` in `~/TIG/hermes-wiki-public` without the indexes, `TAGS.md` and `CONVENTIONS.md` | 2026-12-17 21:30 |
+| laptop updated; `repos.md`, `repos-private.md` and `agent-todos.md` have a `summary` | all three have one | MEASURED | `install-laptop.sh`, `hermes-wiki repos`, one `hermes-wiki todo edit`, then `grep '^summary'` in a fresh clone | 2026-12-17 21:31 |
+| `--migrate` on a fresh clone lists no problem | first run refused the one known entry without a dash; after that fix, 396 pages gained one line each, 0 bodies and 0 privacy states changed | MEASURED | `hermes-wiki indexes --root <clone> --migrate`, `git diff --numstat` | 2026-12-17 21:31 |
+| migration (wiki `HEAD` before it, and the migration commit) | `migrated 396 pages`, `pr-digest` skipped; before `2f0b369`, migration commit `3203231` | MEASURED | the script in "Migration" | 2026-12-17 21:32 |
+| every page is in at least one subindex; next sync is clean | 0 of 400 pages missing; the 21:45 timer run printed `no changes`; the vault and the box export pulled the migrated wiki | MEASURED | page names of `origin/main` against the subindexes; `journalctl --user -u hermes-wiki-sync` | 2026-12-17 21:45 |
+| box export names no private page in its indexes | 0 of 100 private pages listed, 300 public pages listed | MEASURED | names in the box's `indexes/` against `schema.is_private` on a full clone | 2026-12-17 21:33 |
+| live `CONVENTIONS.md` and curator prompt updated before the next 01:00 run (or the curator job paused) | both equal the repo files; the curator job was not paused | MEASURED | `hermes-wiki seed --force`; `hermes cron edit c13398050405` | 2026-12-17 21:33 |
+| other cron prompts and skills updated | prompt of `276a7f0d6b36`, 9 skill files and `delegate-with-context`; backups in `~/.hermes/backups/wiki-index-20261217/` | MEASURED | `grep -rnE "index\.md\|index line\|index entr" ~/.hermes/skills --include=*.md` | 2026-12-17 21:34 |
 | first curator run after the migration | not done | — | — | — |
 
 ## Day to day
