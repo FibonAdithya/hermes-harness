@@ -56,6 +56,12 @@ def test_exact_output(tmp_path):
     assert "nodesc" not in out["index.md"]
 
 
+def test_tags_sort_by_count_before_name(tmp_path):
+    root = make(tmp_path, extra_pages={f"o{i}": "---\ntype: topic\ntags: [ops]\n---\nx\n" for i in range(2)})
+    lines = [l for l in built(root)["index.md"].splitlines() if l.startswith("- ")]
+    assert [l.split("]]")[0] for l in lines[:2]] == ["- [[index-ops", "- [[index-cost"]
+
+
 def test_tag_without_description_has_no_dash(tmp_path):
     root = make(tmp_path, extra_tags={"nodesc": ""},
                 extra_pages={"eps": "---\ntype: topic\ntags: [nodesc]\n---\nx\n"})
