@@ -264,6 +264,7 @@ def test_migrate_moves_summaries(tmp_path):
     lines = (root / "index.md").read_text(encoding="utf-8").splitlines()
     lines = [l.replace("[[beta]] — with", "[[beta|b]] - with").replace("[[gamma]] —", "[[gamma]] –") for l in lines]
     (root / "index.md").write_text("\n".join(lines) + "\n", encoding="utf-8")
+    (root / "alpha.md").chmod(0o640)
     before = {n: (root / f"{n}.md").read_bytes() for n in names(root)}
     private = {n: schema.is_private(p.meta, schema.load_tags(root)) for p in iter_pages(root) for n in [p.name]}
 
@@ -279,6 +280,7 @@ def test_migrate_moves_summaries(tmp_path):
         new = (root / f"{n}.md").read_bytes()
         assert without_summary(new.decode("utf-8")).encode("utf-8") == old, n
         assert schema.is_private(pages[n].meta, schema.load_tags(root)) == private[n], n
+    assert (root / "alpha.md").stat().st_mode & 0o777 == 0o640
     assert (root / "crlf.md").read_bytes().count(b"\r\n") == 7
     assert indexes.enabled(root)
     assert "[[alpha]] — say \"hi\": a # b, see beta and b\n" in (root / "indexes" / "index-hermes.md").read_text(encoding="utf-8")
@@ -368,6 +370,13 @@ def _index_missing(root):
     return "index.md"
 
 
+def _no_pages(root):
+    for n in names(root):
+        (root / f"{n}.md").unlink()
+    set_index(root, [])
+    return "the wiki has no pages"
+
+
 def _indexes_symlink(root):
     (root.parent / "elsewhere").mkdir()
     (root / "indexes").symlink_to(root.parent / "elsewhere")
@@ -377,7 +386,7 @@ def _indexes_symlink(root):
 PROBLEMS = [_no_entry, _entry_without_page, _second_entry, _entry_without_text, _entry_with_empty_link,
             _other_list_line, _no_frontmatter, _bad_utf8, _closing_dash_too_far, _links_to_private,
             _links_to_private_by_basename, _subindexes_exist, _tags_missing, _tags_empty, _index_symlink,
-            _index_missing, _indexes_symlink]
+            _index_missing, _indexes_symlink, _no_pages]
 
 
 @pytest.mark.parametrize("problem", PROBLEMS)
