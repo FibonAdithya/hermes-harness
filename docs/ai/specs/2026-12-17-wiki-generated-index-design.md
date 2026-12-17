@@ -74,12 +74,16 @@ page. The design fails if a private page's name or summary reaches the box.
 We add `summary` to `PAGE_KEYS` in `schema.py`. It is one line, always written in double quotes
 because most summaries contain a colon, a hash or a quote, and it holds plain text with no
 `[[links]]`. The worklist reports a page whose summary is missing, is longer than 300 characters,
-or contains a `[[link]]`, and the curator fixes it. These reports replace the two lint problems
+or contains a `[[link]]`, and the curator fixes it. If a public page's summary links to a private
+page, the worklist reports that instead, and the curator removes the mention, because without the
+brackets the private page's name would reach the box. These reports replace the two lint problems
 about `index.md` lines. They start only once the generated subindexes exist, so that deploying the
 code before the migration does not report all 398 pages.
 
-`repos.md`, `repos-private.md` and `agent-todos.md` are generated too, so their renderers write a
-fixed summary.
+Scripts also write four pages: `repos.md`, `repos-private.md`, `agent-todos.md` and `pr-digest.md`.
+They rewrite the whole page, so their renderers write a fixed summary, and the worklist reports no
+summary problems for these pages. The renderer of `pr-digest.md` is in the research-assistant repo
+and still has to be changed. Until then, the indexes list that page with "(no summary yet)".
 
 The wiki `search` tool also matches words in the summary and returns the summary with each hit, so
 an agent can choose a page without opening it.
@@ -136,11 +140,13 @@ subindexes have none. So the order is:
 1. Merge. The droplet deploys itself within 15 minutes. Then deploy the box, and the laptop
    install (`~/.local/share/hermes-harness-wiki`) last. Check that the droplet and the box accept a
    page with a `summary` before touching the laptop.
-2. On the laptop, run `hermes-wiki repos` and one `hermes-wiki todo` command, so that the three
-   generated pages get their summaries from their own renderers.
+2. On the laptop, run `hermes-wiki repos` and one `hermes-wiki todo` command, so that `repos.md`,
+   `repos-private.md` and `agent-todos.md` get their summaries from their own renderers.
 3. On the droplet, stop the sync timer, run one sync, run `hermes-wiki indexes --migrate` on the
    droplet's own working tree inside the sandbox container, run a second sync, and start the timer.
-4. Update `CONVENTIONS.md`, the prompts and the skills.
+4. Update `CONVENTIONS.md`, the prompts and the skills. `CONVENTIONS.md` and the curator prompt are
+   updated in the same sitting as step 3 and before the next curator run at 01:00 UTC, because the
+   old texts do not allow the `summary` key, so that run could remove the new summaries.
 5. Check the next sync, the box export, and the next curator run.
 
 We migrate on the droplet because Hermes edits its working tree directly. The new `summary` line
@@ -151,7 +157,7 @@ scratch clones on 2026-12-17.
 
 `--migrate` copies each summary from `index.md` into its page, turns `[[links]]` in it into plain
 text, and generates the indexes. It leaves a page that already has a summary as it is, and it skips
-the three generated pages. It checks everything first and aborts without writing if:
+the four script-written pages. It checks everything first and aborts without writing if:
 
 - an index entry has no page, or a page has neither an entry nor a summary;
 - a page has two entries, or an entry has no text;
@@ -164,7 +170,7 @@ commit, pushed from the laptop:
 
 ```
 git checkout <migration commit>^ -- index.md
-git ls-files -z indexes | LC_ALL=C grep -zxE 'indexes/index-[a-z0-9-]+\.md' | xargs -0 git rm -q --
+git ls-files -z indexes | LC_ALL=C grep -zxE 'indexes/index-[a-z0-9-]+\.md' | xargs -0 -r git rm -q --
 ```
 
 The pattern is the generator's own rule for its file names. `git rm 'indexes/index-*.md'` would also

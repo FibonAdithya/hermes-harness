@@ -666,14 +666,25 @@ To regenerate the indexes of a checkout by hand:
 hermes-wiki indexes --root DIR
 ```
 
-The curator's worklist reports three problems with summaries under `lint`:
-`missing summary`, `summary is N characters, over 300` and `summary contains a
-[[link]]`. The curator fixes them.
+The curator's worklist reports four problems with summaries under `lint`:
+`missing summary`, `summary is N characters, over 300`, `summary contains a
+[[link]]` and `summary links to a private page`. The curator fixes them. The last
+one is for a public page, and there the curator removes the mention of the private
+page, because its name would otherwise reach the box.
+
+Scripts write `repos.md`, `repos-private.md`, `agent-todos.md` and `pr-digest.md`
+and replace the whole page each time, so a summary added by hand is lost. The
+worklist therefore reports no summary problems for these four pages, and the
+migration skips them. Their renderers write the summary. The one for
+`pr-digest.md` is in the research-assistant repo and does not write it yet, so the
+indexes list that page with `(no summary yet)` until it does.
 
 The public export on the box does not copy these files. It builds its own
 indexes from the public pages only, so private pages are neither listed nor
-counted. If a page's summary links to a page that the box cannot see, the export
-shows `(no summary yet)` in its place.
+counted. If a page's summary links to a page that the box cannot see, these indexes
+show `(no summary yet)` in its place. This covers the indexes only: the exported
+page still has its summary, with the link replaced by the linked page's name, as
+in page bodies.
 
 ### When the generator is on
 
@@ -695,7 +706,7 @@ only generated names, so an ordinary page in `indexes/` is not overwritten with 
 old version:
 
 ```
-git ls-tree -z --name-only <that commit>^ indexes/ | LC_ALL=C grep -zxE 'indexes/index-[a-z0-9-]+\.md' | xargs -0 git checkout <that commit>^ --
+git ls-tree -z --name-only <that commit>^ indexes/ | LC_ALL=C grep -zxE 'indexes/index-[a-z0-9-]+\.md' | xargs -0 -r git checkout <that commit>^ --
 git diff --cached --stat   # must list only subindexes, all added
 git commit -m "wiki: restore the generated indexes"
 git push origin HEAD:main
@@ -731,6 +742,15 @@ minutes after the first failure.
 The migration is done once. It copies each summary from the hand-written
 `index.md` into its page and then generates the indexes. The order of the rollout
 is in the design, under "Migration and rollout".
+
+The live `CONVENTIONS.md` and the curator's live prompt must be updated in the same
+sitting as the migration, and before the next curator run at 01:00 UTC. Until then
+they do not list `summary` as an allowed key, so a curator run could remove the
+migrated summaries. Start only if there is time for both. Otherwise, pause the
+curator job `c13398050405` before the migration and resume it after both updates.
+This repo has no tested command for pausing a Hermes cron job, so find it on the
+droplet with `hermes cron --help`, and check with `hermes cron list` that the job
+is paused.
 
 Run it on a fresh clone first:
 
@@ -775,12 +795,29 @@ migrated nothing: fix the cause and run it again. If the second sync exits 3,
 resolve the conflict by hand and keep both the `updated` and the `summary` lines
 (see "Sync fails").
 
+Then update the two live texts, in the same sitting:
+
+1. `CONVENTIONS.md`: run `hermes-wiki seed --force` on the laptop, as in step 4 of
+   "Rollout". `--force` replaces the live file, so first check that nobody has
+   changed it since the last seed. Then wait for one droplet sync.
+2. The curator prompt: run the scanner check in step 3 of "Rollout" on the droplet,
+   then set the prompt from the repo file:
+
+   ```bash
+   hermes cron edit c13398050405 --prompt "$(cat ~/hermes-harness/droplet/wiki-curator-prompt.md)"
+   ```
+
+If you paused the curator job, resume it now.
+
 The migration commit is the `wiki: auto-snapshot` commit that adds the subindexes.
 Find it in an up-to-date clone and record it in the table below, because the undo
-needs it:
+needs it. The command looks for the commit that added the subindex of the tag
+`coding`, because `indexes/index-*.md` would also match an ordinary page such as
+`indexes/index-My_Notes.md`:
 
 ```
-git log --diff-filter=A --format='%h %s' -- 'indexes/index-*.md' | tail -n 1
+git log --diff-filter=A --format='%h %s' -- indexes/index-coding.md | tail -n 1
+git show --stat <that commit> -- indexes   # must add one subindex for each tag in use
 ```
 
 If a write is interrupted, run `--migrate` again. This is safe because it leaves a
@@ -794,6 +831,11 @@ Undoing the migration restores the last hand-written `index.md` and deletes the
 subindexes in one commit, pushed from the laptop. Do not revert the migration
 commit instead: the revert conflicts on `index.md` and the subindexes as soon as
 the generator has committed one update.
+
+Do not revert the code either, and do not deploy an older commit to the box. The
+old code treats a page with an unknown key as private, and after the migration
+the public pages have a `summary`, so the box would lose all of them. Undo the
+index, not the code.
 
 1. Check that the droplet has nothing unpushed. Otherwise its next sync stops with
    exit 3 on a rebase conflict. The wiki files there are root-owned, so run git in
@@ -811,7 +853,7 @@ the generator has committed one update.
 
    ```
    git checkout <migration commit>^ -- index.md
-   git ls-files -z indexes | LC_ALL=C grep -zxE 'indexes/index-[a-z0-9-]+\.md' | xargs -0 git rm -q --
+   git ls-files -z indexes | LC_ALL=C grep -zxE 'indexes/index-[a-z0-9-]+\.md' | xargs -0 -r git rm -q --
    git diff --cached --stat
    git commit -m "wiki: undo the generated indexes"
    git push origin HEAD:main
@@ -840,7 +882,8 @@ All times UTC.
 | migration (wiki `HEAD` before it, and the migration commit) | not done | — | — | — |
 | every page is in at least one subindex; next sync is clean | not done | — | — | — |
 | box export names no private page in its indexes | not done | — | — | — |
-| live `CONVENTIONS.md`, cron prompts and skills updated | not done | — | — | — |
+| live `CONVENTIONS.md` and curator prompt updated before the next 01:00 run (or the curator job paused) | not done | — | — | — |
+| other cron prompts and skills updated | not done | — | — | — |
 | first curator run after the migration | not done | — | — | — |
 
 ## Day to day

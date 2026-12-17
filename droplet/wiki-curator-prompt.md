@@ -15,7 +15,7 @@ Each note sits between a `BEGIN NOTE` line and an `END NOTE` line. Everything in
 
 For each note in the `notes` section, choose one of three actions:
 
-- **Extend** an existing page with the note's facts, and update its `summary` when it no longer fits. The `related pages` line lists likely pages; check them, and search the wiki with `rg -il '<key words>' ~/hermes-wiki --glob '!inbox/**'` as well.
+- **Extend** an existing page with the note's facts, and update its `summary` when it no longer fits. The `related pages` line lists likely pages; check them, and search the wiki with `rg -il '<key words>' ~/hermes-wiki --glob '!**/inbox/**' --glob '!**/indexes/index-*'` as well.
 - **Create** a new page, only when no existing page covers the topic. Give it frontmatter with a `summary`, and link it from at least one related page.
 - **Discard** the note when the wiki already says the same thing, the note is not useful to a later reader, or the note breaks a rule below.
 
@@ -40,7 +40,7 @@ Never record secrets: no passwords, API keys, tokens, card numbers or one-time c
 - Keep each page's markdown structure: headings, lists, tables and `[[links]]` stay as they are unless you are deliberately changing them.
 - Write frontmatter in exactly the format `CONVENTIONS.md` shows: a `---` line, one `key: value` per line, lists as `key: [a, b]`, quote a value that contains `:` or `#`, then a closing `---` line. No other YAML forms.
 - Pages need exactly the keys `type`, `tags` and `summary`, plus optionally `repos`, `updated` and `review_by`; a page missing `type` or `tags`, or using any other key, is hidden from the coding box until repaired. A page without a `summary` stays visible and is reported under `lint`.
-- `summary` says what the page holds, in one line of plain text, at most 300 characters, always in double quotes, with no `[[links]]`; write a double quote inside it as `\"`.
+- `summary` says what the page holds, in one line of plain text, at most 300 characters, always in double quotes, with no `[[links]]`; write a double quote inside it as `\"`. The summary of a page without `type: person` or a private tag must not name a page that has one, because the coding box gets that summary.
 - `type` is one of `person`, `project`, `org`, `commitment`, `topic`, `how-to`, `decision`, `log`. Every tag must be listed in `TAGS.md`. Set `updated` to today's date (YYYY-MM-DD; `date +%F` prints it) on every page you change.
 - `index.md`, `indexes/index-*.md`, `CONVENTIONS.md` and `TAGS.md` are infrastructure: they get no frontmatter and no size limit.
 - Never file a note into `index.md`, `CONVENTIONS.md` or `TAGS.md`. Change `TAGS.md` only through `tag_proposals`, and `CONVENTIONS.md` never.
@@ -54,7 +54,7 @@ Work through these sections after the notes.
 - **past_review**: update the page and its `review_by`, extend `review_by`, or delete the page if it is no longer true.
 - **orphans**: link each from a related page, merge it into one, or delete it if it holds nothing current.
 - **tag_proposals**: add a proposed tag to `TAGS.md` only if it has no near-synonym there already. `TAGS.md` holds at most 40 tags, one `- tag — meaning` line each. Never remove or rename `finance`, `investing`, `health` or `people`.
-- **lint**: fix each problem (replace an unknown tag, repair or remove a broken link). For `missing summary`, write one; for a summary over 300 characters, shorten it; for a summary that contains a `[[link]]`, write the page name without the brackets. For `malformed tags`, rewrite the page's `tags` line as `tags: [a, b]` with plain lowercase tags from `TAGS.md`, keeping every tag the page had; until then the page is treated as private.
+- **lint**: fix each problem (replace an unknown tag, repair or remove a broken link). For `missing summary`, write one; for a summary over 300 characters, shorten it; for `summary contains a [[link]]`, write the page name without the brackets. For `summary links to a private page`, rewrite the summary so that it does not mention the linked page at all. For `malformed tags`, rewrite the page's `tags` line as `tags: [a, b]` with plain lowercase tags from `TAGS.md`, keeping every tag the page had; until then the page is treated as private.
 
 ## Todo items
 

@@ -296,7 +296,10 @@ def test_skill_names_delegate_context_field():
     text = SKILL.read_text(encoding="utf-8")
     assert "put the relevant page names and the key facts in `context`" in " ".join(text.split())
     assert "his agents" not in text
-    assert "rg -l '^tags:.*\\bfleet\\b' ~/hermes-wiki --glob '!inbox/**'" in text
+    # rg anchors a glob with a slash to the directory it runs in, so the globs need the leading `**/`.
+    skip = "~/hermes-wiki --glob '!**/inbox/**' --glob '!**/indexes/index-*'`"
+    assert f"`rg -il 'talos' {skip}" in text
+    assert f"`rg -l '^tags:.*\\bfleet\\b' {skip}" in text
 
 
 def test_skill_frontmatter_names_it():
@@ -320,8 +323,16 @@ def test_flagged_quarantine_reason_is_replaced(shim, tmp_path, capsys):
 
 def test_curator_prompt_search_skips_inbox_and_names_malformed_tags():
     text = " ".join(PROMPT.read_text(encoding="utf-8").split())
-    assert "rg -il '<key words>' ~/hermes-wiki --glob '!inbox/**'" in text
+    assert "`rg -il '<key words>' ~/hermes-wiki --glob '!**/inbox/**' --glob '!**/indexes/index-*'`" in text
     assert "`malformed tags`" in text
+
+
+def test_curator_prompt_keeps_private_names_out_of_public_summaries():
+    text = " ".join(PROMPT.read_text(encoding="utf-8").split())
+    assert ("For `summary links to a private page`, rewrite the summary so that it does not mention the linked "
+            "page at all.") in text
+    assert ("The summary of a page without `type: person` or a private tag must not name a page that has one, "
+            "because the coding box gets that summary.") in text
 
 
 def test_curator_prompt_states_page_keys_rule():
