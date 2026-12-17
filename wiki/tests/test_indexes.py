@@ -280,6 +280,7 @@ def test_migrate_moves_summaries(tmp_path):
         new = (root / f"{n}.md").read_bytes()
         assert without_summary(new.decode("utf-8")).encode("utf-8") == old, n
         assert schema.is_private(pages[n].meta, schema.load_tags(root)) == private[n], n
+    assert 'summary: "say \\"hi\\": a # b, see beta and b"\n---\n' in (root / "alpha.md").read_text(encoding="utf-8")
     assert (root / "alpha.md").stat().st_mode & 0o777 == 0o640
     assert (root / "crlf.md").read_bytes().count(b"\r\n") == 7
     assert indexes.enabled(root)
@@ -367,7 +368,7 @@ def _index_symlink(root):
 
 def _index_missing(root):
     (root / "index.md").unlink()
-    return "index.md"
+    return "index.md: cannot read it"
 
 
 def _no_pages(root):
@@ -397,6 +398,7 @@ def test_migrate_aborts_and_writes_nothing(tmp_path, problem):
     with pytest.raises(indexes.IndexesError) as e:
         indexes.migrate(root)
     assert named in str(e.value)
+    assert "migrated" not in str(e.value)  # nothing was written, so no message may say otherwise
     assert snapshot(root.parent) == before
 
 
