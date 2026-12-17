@@ -39,8 +39,8 @@ Never record secrets: no passwords, API keys, tokens, card numbers or one-time c
 
 - Keep each page's markdown structure: headings, lists, tables and `[[links]]` stay as they are unless you are deliberately changing them.
 - Write frontmatter in exactly the format `CONVENTIONS.md` shows: a `---` line, one `key: value` per line, lists as `key: [a, b]`, quote a value that contains `:` or `#`, then a closing `---` line. No other YAML forms.
-- Pages need exactly the keys `type`, `tags` and `summary`, plus optionally `repos`, `updated` and `review_by`; a page missing `type` or `tags`, or using any other key, is hidden from the coding box until repaired.
-- `summary` says what the page holds, in one line of plain text, at most 300 characters, always in double quotes, with no `[[links]]`.
+- Pages need exactly the keys `type`, `tags` and `summary`, plus optionally `repos`, `updated` and `review_by`; a page missing `type` or `tags`, or using any other key, is hidden from the coding box until repaired. A page without a `summary` stays visible and is reported under `lint`.
+- `summary` says what the page holds, in one line of plain text, at most 300 characters, always in double quotes, with no `[[links]]`; write a double quote inside it as `\"`.
 - `type` is one of `person`, `project`, `org`, `commitment`, `topic`, `how-to`, `decision`, `log`. Every tag must be listed in `TAGS.md`. Set `updated` to today's date (YYYY-MM-DD; `date +%F` prints it) on every page you change.
 - `index.md`, `indexes/index-*.md`, `CONVENTIONS.md` and `TAGS.md` are infrastructure: they get no frontmatter and no size limit.
 - Never file a note into `index.md`, `CONVENTIONS.md` or `TAGS.md`. Change `TAGS.md` only through `tag_proposals`, and `CONVENTIONS.md` never.

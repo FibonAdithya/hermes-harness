@@ -121,6 +121,7 @@ def test_conventions_keeps_every_existing_rule():
             "  `indexes/index-*.md` files are generated from it within 15 minutes. Never\n"
             "  edit them: the next sync discards the edit.\n") in after
     assert "Every page gets a one-line entry" not in after
+    assert 'Write a double quote inside it as `\\"`.' in " ".join(after.split())
     for needle in ("only the curator edits pages from notes; never hand-edit `inbox/`",
                    r"rg -l '^tags:.*\bcost\b'", "1,500", "type: person", "[[wikilink]]"):
         assert needle in after

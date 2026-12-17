@@ -164,8 +164,11 @@ commit, pushed from the laptop:
 
 ```
 git checkout <migration commit>^ -- index.md
-git rm -q 'indexes/index-*.md'
+git ls-files -z indexes | LC_ALL=C grep -zxE 'indexes/index-[a-z0-9-]+\.md' | xargs -0 git rm -q --
 ```
+
+The pattern is the generator's own rule for its file names. `git rm 'indexes/index-*.md'` would also
+delete an ordinary page such as `indexes/index-My_Notes.md`.
 
 The generator switches itself off at the droplet's next sync. The summaries can stay, because the
 deployed code accepts them. Pages added since the migration need an index line by hand. Reverting

@@ -683,13 +683,25 @@ migration, and the undo below also turns the generator off.
 
 If a commit removes all the subindexes by mistake, the generator turns off and
 no alert is sent. The sign is that new pages no longer appear in the indexes. To
-fix it, restore the files from git history in a clean clone of the wiki, then
-commit and push. The next sync brings them up to date:
+fix it, restore the files from git history in a clean, up-to-date clone of the
+wiki. First find the commit that removed them, usually the newest one listed:
 
 ```
-git log --diff-filter=D --format='%h %ad %s' -- 'indexes/index-*.md'   # find the commit that removed them
-git checkout <that commit>^ -- 'indexes/index-*.md'
+git log --diff-filter=D --format='%h %ad %s' --name-only -- 'indexes/index-*.md'
 ```
+
+Then restore the generated files from the commit before it. The `grep` selects
+only generated names, so an ordinary page in `indexes/` is not overwritten with an
+old version:
+
+```
+git ls-tree -z --name-only <that commit>^ indexes/ | LC_ALL=C grep -zxE 'indexes/index-[a-z0-9-]+\.md' | xargs -0 git checkout <that commit>^ --
+git diff --cached --stat   # must list only subindexes, all added
+git commit -m "wiki: restore the generated indexes"
+git push origin HEAD:main
+```
+
+The next sync brings them up to date.
 
 Deleting the files in the droplet's checkout without a commit does not turn the
 generator off, because the next sync restores them.
@@ -728,16 +740,53 @@ hermes-wiki indexes --root DIR --migrate
 ```
 
 If there is any problem, the command lists every problem, writes nothing and
-exits 1. Fix each listed line in the live `index.md`, then repeat with a new
-clone until it prints `migrated N pages`. One entry is known to need this: the
-one on line 285 (on 2026-12-17) has no dash after its link. Delete the clone
-without pushing it, because the real migration runs on the droplet's own
-checkout.
+exits 1. Fix each listed problem in the live wiki (an `index.md` entry, a page or
+`TAGS.md`), then repeat with a new clone until it prints `migrated N pages`. One
+entry is known to need this: the one on line 285 (on 2026-12-17) has no dash after
+its link. Delete the clone without pushing it, because the real migration runs on
+the droplet's own checkout.
+
+Then migrate on the droplet. The script stops the timer and waits for a running
+sync to end, so that no sync runs during the migration. It syncs once before the
+migration and once after it. The `trap` starts the timer again however the script
+ends:
+
+```bash
+bash <<'EOF'
+set -euo pipefail
+trap 'systemctl --user start hermes-wiki-sync.timer' EXIT
+systemctl --user stop hermes-wiki-sync.timer
+while systemctl --user show -p ActiveState --value hermes-wiki-sync.service | grep -qE '^(activating|active|deactivating)$'; do sleep 2; done
+systemctl --user start hermes-wiki-sync.service   # fails, and ends the script, if the sync fails
+docker run --rm --network=none \
+  -v ~/.hermes/sandboxes/docker/default/home/hermes-wiki:/wiki \
+  -v ~/hermes-harness/wiki:/opt/wiki:ro \
+  -e PYTHONPATH=/opt/wiki \
+  hermes-sandbox:latest python3 -m hermes_wiki indexes --root /wiki --migrate
+systemctl --user start hermes-wiki-sync.service
+EOF
+systemctl --user is-active hermes-wiki-sync.timer
+journalctl --user -u hermes-wiki-sync -n 10
+```
+
+Expected: `migrated N pages`, then `active`, and the journal ends with `pushed`
+and no `FATAL`. If the script stops at the first sync or lists problems, it has
+migrated nothing: fix the cause and run it again. If the second sync exits 3,
+resolve the conflict by hand and keep both the `updated` and the `summary` lines
+(see "Sync fails").
+
+The migration commit is the `wiki: auto-snapshot` commit that adds the subindexes.
+Find it in an up-to-date clone and record it in the table below, because the undo
+needs it:
+
+```
+git log --diff-filter=A --format='%h %s' -- 'indexes/index-*.md' | tail -n 1
+```
 
 If a write is interrupted, run `--migrate` again. This is safe because it leaves a
 page that already has a summary alone. If it then reports `the wiki already has
-generated subindexes`, the pages are done, so run `hermes-wiki indexes --root DIR`
-without `--migrate` to finish.
+generated subindexes`, or `not an entry` for lines that link to `[[index-<tag>]]`,
+the pages are done, so run the same command without `--migrate` to finish.
 
 ### Undo
 
@@ -748,22 +797,29 @@ the generator has committed one update.
 
 1. Check that the droplet has nothing unpushed. Otherwise its next sync stops with
    exit 3 on a rebase conflict. The wiki files there are root-owned, so run git in
-   the sandbox image. This must print nothing:
+   the sandbox image:
 
    ```bash
    docker run --rm -v ~/.hermes/sandboxes/docker/default/home:/root -e HOME=/root hermes-sandbox:latest git -C /root/hermes-wiki log --oneline origin/main..HEAD
    ```
 
+   If it prints nothing, go on. If it lists commits, do not push the undo yet:
+   wait for the next sync to push them, or fix the sync if it is failing (see
+   "Sync fails"), then check again.
+
 2. In a clean, up-to-date clone of the wiki on the laptop:
 
    ```
    git checkout <migration commit>^ -- index.md
-   git rm -q 'indexes/index-*.md'
+   git ls-files -z indexes | LC_ALL=C grep -zxE 'indexes/index-[a-z0-9-]+\.md' | xargs -0 git rm -q --
+   git diff --cached --stat
    git commit -m "wiki: undo the generated indexes"
    git push origin HEAD:main
    ```
 
-   The migration commit is in the table below.
+   The migration commit is in the table below. Check the `--stat` output before you
+   commit: it must show only `index.md` changed and subindexes deleted. The `grep`
+   selects only generated names, so an ordinary page in `indexes/` stays.
 
 The generator turns itself off at the droplet's next sync. The summaries can stay
 in the pages, because the deployed code accepts them. Pages added since the

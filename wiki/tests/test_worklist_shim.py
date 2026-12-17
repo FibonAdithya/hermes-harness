@@ -328,7 +328,8 @@ def test_curator_prompt_states_page_keys_rule():
     text = " ".join(PROMPT.read_text(encoding="utf-8").split())
     assert ("Pages need exactly the keys `type`, `tags` and `summary`, plus optionally `repos`, `updated` and "
             "`review_by`; a page missing `type` or `tags`, or using any other key, is hidden from the coding box "
-            "until repaired.") in text
+            "until repaired. A page without a `summary` stays visible and is reported under `lint`.") in text
+    assert 'write a double quote inside it as `\\"`' in text
 
 
 def test_flagged_related_name_is_dropped_not_the_note(shim):

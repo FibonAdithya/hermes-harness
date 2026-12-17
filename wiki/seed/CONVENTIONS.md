@@ -44,8 +44,8 @@ summary: "the droplet harness: deploys, cron jobs and skills"
   `how-to`, `decision`, `log`.
 - `tags` (required): each tag must be listed in `TAGS.md`.
 - `summary` (required): what the page holds, in one line of plain text, at most
-  300 characters, always in double quotes, with no `[[links]]`. Update it when
-  it no longer fits the page.
+  300 characters, always in double quotes, with no `[[links]]`. Write a
+  double quote inside it as `\"`. Update it when it no longer fits the page.
 - `repos` (optional): GitHub repository names the page is about.
 - `updated` (required): the date of the last change, `YYYY-MM-DD`.
 - `review_by` (optional): a date after which the page should be checked again;
