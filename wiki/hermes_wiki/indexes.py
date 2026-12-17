@@ -15,7 +15,7 @@ BANNER = "<!-- Generated from page frontmatter. Edits are lost; change the page'
 
 _WIKILINK = re.compile(r"\[\[([^\]|#]*)(?:#[^\]|]*)?(?:\|([^\]]*))?\]\]")
 _GENERATED = re.compile(r"index-[a-z0-9-]+\.md")
-_ENTRY = re.compile(r"- \[\[([^\]|]*)(?:\|[^\]]*)?\]\](?:[ \t]*[—–-](.*))?")
+_ENTRY = re.compile(r"- \[\[([^\]|]*)(?:\|[^\]]*)?\]\] +[—–-](?: +(.*))?")
 GENERATED_PAGES = ("agent-todos", "repos", "repos-private")  # their renderers write the summary
 
 
@@ -126,16 +126,23 @@ def generate(root: Path, *, replace=os.replace) -> int:
     return changed
 
 
+def _ending(line: str) -> str:
+    if line.endswith("\r\n"):
+        return "\r\n"
+    return line[-1] if line[-1:] in ("\n", "\r") else ""
+
+
 def _insert_summary(text: str, summary: str) -> str | None:
-    """text with a `summary` line as the last frontmatter line, or None when it has no closing `---` the parser sees."""
+    """text with a `summary` line before the closing `---`, or None when it has no closing `---` the parser sees.
+
+    The new line ends like the closing `---` line, or like the line before it when `---` ends the file."""
     lines = text.splitlines(keepends=True)
     if not lines or lines[0].rstrip("\r\n") != "---":
         return None
     for i in range(1, min(len(lines), frontmatter._MAX_LINES)):
         if lines[i].rstrip("\r\n") == "---":
-            before = lines[i - 1]
-            eol = "\r\n" if before.endswith("\r\n") else before[-1] if before[-1] in "\r\n" else None
-            if eol is None:
+            eol = _ending(lines[i]) or _ending(lines[i - 1])
+            if not eol:
                 return None
             line = f"summary: {frontmatter._quote(summary)}{eol}"
             return "".join(lines[:i]) + line + "".join(lines[i:])
@@ -159,9 +166,19 @@ def _entries(root: Path, pages: list[Page], problems: list[str]) -> dict[str, st
         problems.append(f"index.md: cannot read it: {e}")
         return {}
     found: dict[str, str] = {}
-    for n, line in enumerate(text.splitlines(), 1):
-        if not line.startswith("- "):
+    after_entry = False
+    for n, line in enumerate(text.split("\n"), 1):
+        line = line.removesuffix("\r")
+        if len(line.splitlines()) > 1:  # a form feed, U+2028 or lone CR would end the line early elsewhere
+            problems.append(f"index.md line {n}: contains a line separator other than a newline")
+            after_entry = False
             continue
+        if not line.startswith("- "):
+            if after_entry and line.strip() and not line.startswith("#"):
+                problems.append(f"index.md line {n}: continues the entry above: {line.strip()}")
+            after_entry = False
+            continue
+        after_entry = True
         m = _ENTRY.fullmatch(line)
         if m is None:
             problems.append(f"index.md line {n}: not an entry: {line}")
@@ -192,7 +209,9 @@ def _migrated(page: Page, raw: str, pages: list[Page], tags: set[str]) -> tuple[
     if not private:
         for target in links(raw):
             hit = resolve(target, pages)
-            if hit is not None and not hit.infra and schema.is_private(hit.meta, tags):
+            if hit is None:
+                return None, [f"{page.name}: its summary links to [[{target}]], which is no page"]
+            if not hit.infra and schema.is_private(hit.meta, tags):
                 return None, [f"{page.name}: its summary links to the private page {hit.name}"]
     summary = " ".join(plain(raw).split())
     new = _insert_summary(text, summary)
@@ -213,10 +232,17 @@ def migrate(root: Path, *, replace=os.replace) -> list[str]:
     problems: list[str] = []
     if enabled(root):
         problems.append("the wiki already has generated subindexes")
-    if (root / "indexes").is_symlink():
+    folder = root / "indexes"
+    if folder.is_symlink():
         problems.append("indexes is a symlink")
-    tags = schema.tag_descriptions(root)
-    if not tags:
+    elif folder.exists() and not folder.is_dir():
+        problems.append("indexes is not a directory")
+    try:
+        tags = schema.tag_descriptions(root)
+    except UnicodeDecodeError:
+        tags = {}
+        problems.append("TAGS.md is not valid UTF-8")
+    if not tags and not any("TAGS.md" in p for p in problems):
         problems.append("TAGS.md is missing, empty, a symlink or has no tags")
     pages = iter_pages(root)
     content = [p for p in pages if not p.infra]
@@ -232,6 +258,8 @@ def migrate(root: Path, *, replace=os.replace) -> list[str]:
                 report.append(f"skipped {page.name}: its renderer writes the summary")
             continue
         if has_summary:
+            if not (isinstance(page.meta["summary"], str) and " ".join(plain(page.meta["summary"]).split())):
+                problems.append(f"{page.name}: its summary is blank or not text")
             continue
         if page.name not in entries:
             problems.append(f"{page.name}: no entry in index.md and no summary")

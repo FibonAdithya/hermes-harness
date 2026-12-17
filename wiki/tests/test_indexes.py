@@ -263,6 +263,8 @@ def test_migrate_moves_summaries(tmp_path):
     })
     lines = (root / "index.md").read_text(encoding="utf-8").splitlines()
     lines = [l.replace("[[beta]] — with", "[[beta|b]] - with").replace("[[gamma]] —", "[[gamma]] –") for l in lines]
+    lines.insert(1, "Hand-written intro, not an entry.")
+    lines.insert(4, "## A heading")  # directly after an entry
     (root / "index.md").write_text("\n".join(lines) + "\n", encoding="utf-8")
     (root / "alpha.md").chmod(0o640)
     before = {n: (root / f"{n}.md").read_bytes() for n in names(root)}
@@ -342,7 +344,7 @@ def _links_to_private(root):
 def _links_to_private_by_basename(root):
     (root / "nights" / "p.md").write_text("---\ntype: person\ntags: [cost]\n---\nx\n", encoding="utf-8")
     default_index(root, replace={"beta": "see [[p]]"})
-    return "beta"
+    return "beta: its summary links to the private page nights/p"
 
 
 def _subindexes_exist(root):
@@ -384,10 +386,78 @@ def _indexes_symlink(root):
     return "indexes is a symlink"
 
 
+def _separator(ch, label):
+    def problem(root):
+        default_index(root, replace={"beta": f"first half{ch}second half"})
+        return "index.md line"
+    problem.__name__ = f"_separator_{label}"
+    return problem
+
+
+def _continuation(text, label):
+    def problem(root):
+        default_index(root, extra=[text])
+        return "index.md line"
+    problem.__name__ = f"_continuation_{label}"
+    return problem
+
+
+def _raw_entry(text, label):
+    def problem(root):
+        default_index(root, drop=("beta",), extra=[text])
+        return "not an entry"
+    problem.__name__ = f"_malformed_{label}"
+    return problem
+
+
+def _dash_without_space(root):
+    default_index(root, drop=("beta",), extra=["- [[beta]] —text"])
+    return "not an entry"
+
+
+def _blank_summary(root):
+    (root / "beta.md").write_text('---\ntype: topic\ntags: [cost]\nsummary: ""\n---\nx\n', encoding="utf-8")
+    return "beta"
+
+
+def _list_summary(root):
+    (root / "beta.md").write_text("---\ntype: topic\ntags: [cost]\nsummary: [a, b]\n---\nx\n", encoding="utf-8")
+    return "beta"
+
+
+def _link_to_nothing(root):
+    default_index(root, replace={"beta": "see [[nowhere]]"})
+    return "beta"
+
+
+def _link_to_private_heading(root):
+    default_index(root, replace={"beta": "see [[gamma#x]]"})
+    return "beta"
+
+
+def _indexes_is_a_file(root):
+    (root / "indexes").write_text("not a directory\n", encoding="utf-8")
+    return "indexes is not a directory"
+
+
+def _tags_not_utf8(root):
+    (root / "TAGS.md").write_bytes(b"- cost \xff\n")
+    return "TAGS.md"
+
+
 PROBLEMS = [_no_entry, _entry_without_page, _second_entry, _entry_without_text, _entry_with_empty_link,
             _other_list_line, _no_frontmatter, _bad_utf8, _closing_dash_too_far, _links_to_private,
             _links_to_private_by_basename, _subindexes_exist, _tags_missing, _tags_empty, _index_symlink,
-            _index_missing, _indexes_symlink, _no_pages]
+            _index_missing, _indexes_symlink, _no_pages,
+            _separator("\u2028", "line_separator"), _separator("\u2029", "paragraph_separator"),
+            _separator("\x0c", "form_feed"), _separator("\x0b", "vertical_tab"), _separator("\x85", "next_line"),
+            _separator("\r", "lone_cr"),
+            _continuation("  second half", "indented"), _continuation("continued", "plain"),
+            _continuation("  - more detail", "indented_bullet"),
+            _raw_entry("- [[beta]] -- text", "double_dash"), _raw_entry("- [[beta]]-like thing — real", "glued_dash"),
+            _raw_entry("- [[beta]] text without a dash", "no_dash"), _dash_without_space,
+            _blank_summary, _list_summary, _link_to_nothing, _link_to_private_heading,
+            _indexes_is_a_file, _tags_not_utf8]
 
 
 @pytest.mark.parametrize("problem", PROBLEMS)
@@ -455,3 +525,52 @@ def test_cli_indexes_migrate(tmp_path, capsys):
     before = snapshot(root)
     assert cli.main(["indexes", "--root", str(root)]) == 0
     assert snapshot(root) == before
+
+
+def test_migrate_names_an_entry_with_no_text(tmp_path):
+    root = migrate_root(tmp_path)
+    default_index(root, drop=("beta",), extra=["- [[beta]] —"])
+    with pytest.raises(indexes.IndexesError, match="the entry for beta has no text"):
+        indexes.migrate(root)
+
+
+def test_migrate_uses_the_closing_dash_line_ending(tmp_path):
+    mixed = "---\ntype: topic\r\ntags: [cost]\r\n---\nbody\r\n"
+    unix_then_crlf = "---\ntype: topic\ntags: [cost]\n---\r\nbody\n"
+    no_final_newline = "---\r\ntype: topic\r\ntags: [cost]\r\n---"
+    root = migrate_root(tmp_path, pages={"mixed": mixed, "ulf": unix_then_crlf, "nofinal": no_final_newline})
+    indexes.migrate(root)
+    assert (root / "mixed.md").read_bytes().decode().startswith(
+        '---\ntype: topic\r\ntags: [cost]\r\nsummary: "mixed page"\n---\nbody\r\n')
+    assert (root / "ulf.md").read_bytes().decode().startswith(
+        '---\ntype: topic\ntags: [cost]\nsummary: "ulf page"\r\n---\r\nbody\n')
+    assert (root / "nofinal.md").read_bytes().decode() == (
+        '---\r\ntype: topic\r\ntags: [cost]\r\nsummary: "nofinal page"\r\n---')
+    for n in ("mixed", "ulf", "nofinal"):
+        assert {p.name: p for p in iter_pages(root)}[n].meta["summary"] == f"{n} page"
+
+
+def test_migrate_accepts_the_closing_dashes_on_line_39(tmp_path):
+    page = "---\ntype: topic\ntags: [cost]\n" + "# c\n" * 35 + "---\nbody\n"
+    assert page.splitlines().index("---", 1) == 38  # line 39
+    root = migrate_root(tmp_path, pages={"long": page})
+    indexes.migrate(root)
+    meta = {p.name: p for p in iter_pages(root)}["long"].meta
+    assert meta["summary"] == "long page"
+
+
+def test_migrate_follows_its_advice_when_generate_fails(tmp_path):
+    root = migrate_root(tmp_path)
+    clean = migrate_root(tmp_path / "clean")
+    indexes.migrate(clean)
+
+    def fail_on_subindexes(src, dst):
+        if Path(dst).parent.name == "indexes":
+            raise OSError("disk full")
+        os.replace(src, dst)
+
+    with pytest.raises(indexes.IndexesError, match="disk full") as e:
+        indexes.migrate(root, replace=fail_on_subindexes)
+    assert "the pages are migrated" in str(e.value) and "hermes-wiki indexes --root" in str(e.value)
+    assert cli.main(["indexes", "--root", str(root)]) == 0
+    assert snapshot(root) == snapshot(clean)
