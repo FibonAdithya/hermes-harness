@@ -67,6 +67,23 @@ def _add_worklist(sub) -> None:
     p.set_defaults(func=_cmd_worklist, needs_config=False)
 
 
+def _cmd_indexes(args, cfg) -> int:
+    from . import indexes
+
+    try:
+        indexes.generate(Path(args.root).expanduser())
+    except indexes.IndexesError as e:
+        print(f"hermes-wiki: indexes: {e}", file=sys.stderr)
+        return 1
+    return 0
+
+
+def _add_indexes(sub) -> None:
+    p = sub.add_parser("indexes", help="regenerate index.md and indexes/index-<tag>.md from page frontmatter")
+    p.add_argument("--root", required=True, help="wiki checkout")
+    p.set_defaults(func=_cmd_indexes, needs_config=False)
+
+
 def _cmd_session_end(args, cfg) -> int:
     from . import extract
 
@@ -336,7 +353,8 @@ def _add_repos(sub) -> None:
 
 
 _COMMANDS = [_add_mcp, _add_export_public, _add_worklist, _add_session_end, _add_drain, _add_extract_dir,
-             _add_install_hook, _add_import_memory, _add_seed, _add_todo, _add_repos]
+             _add_install_hook, _add_import_memory, _add_seed, _add_todo, _add_repos,
+             _add_indexes]
 
 
 def build_parser() -> argparse.ArgumentParser:
