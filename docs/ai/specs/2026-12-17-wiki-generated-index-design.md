@@ -1,6 +1,6 @@
 # Generated wiki indexes
 
-Status: waiting for the owner's approval.
+Status: approved by the owner on 2026-12-17, with the rollout changes made the same day.
 
 ## Why
 
@@ -73,8 +73,10 @@ page. The design fails if a private page's name or summary reaches the box.
 
 We add `summary` to `PAGE_KEYS` in `schema.py`. It is one line, always written in double quotes
 because most summaries contain a colon, a hash or a quote, and it holds plain text with no
-`[[links]]`. The worklist reports a page whose summary is missing or longer than 300 characters,
-and the curator fixes it. These reports replace the two lint problems about `index.md` lines.
+`[[links]]`. The worklist reports a page whose summary is missing, is longer than 300 characters,
+or contains a `[[link]]`, and the curator fixes it. These reports replace the two lint problems
+about `index.md` lines. They start only once the generated subindexes exist, so that deploying the
+code before the migration does not report all 398 pages.
 
 `repos.md`, `repos-private.md` and `agent-todos.md` are generated too, so their renderers write a
 fixed summary.
@@ -86,7 +88,8 @@ an agent can choose a page without opening it.
 
 A new module, `hermes_wiki/indexes.py`, has one pure function from a list of pages and the tag
 descriptions to a `{path: text}` map. `hermes-wiki indexes --root <dir>` writes that map and
-deletes files in `indexes/` that are no longer produced. The output has no date, so it changes
+deletes `indexes/index-*.md` files that are no longer produced. Any other file in `indexes/` is an
+ordinary page, so a page that an agent saves there by mistake is kept. The output has no date, so it changes
 only when a page does. If `TAGS.md` is missing or no pages are found, the command exits with an
 error and writes nothing.
 
@@ -96,13 +99,13 @@ It runs in the droplet's 15-minute sync (`wiki-git-sync.sh`), because every chan
 passes through there. `hermes-wiki-sync.sh` mounts the harness's `wiki/` directory into the
 container, as the curator's worklist already does. Each run then:
 
-1. Discards local edits to `index.md` and `indexes/`, as it already does for `agent-todos.md`.
+1. Discards local edits to `index.md` and `indexes/index-*.md`, as it already does for `agent-todos.md`.
 2. Commits the snapshot and rebases, as today.
 3. Runs the generator, commits the result if it changed, and pushes.
 
 If the generator fails, the sync still pushes the pages and then exits 1, so the existing Telegram
-alert fires on the 4th failed run in a row. Steps 1 and 3 are skipped until `indexes/` exists in
-the repo, so deploying the code before the migration cannot discard the current summaries.
+alert fires on the 4th failed run in a row. Steps 1 and 3 are skipped until the repo's `HEAD` has
+an `indexes/index-*.md` file, so deploying the code before the migration cannot discard the current summaries.
 
 An index can be up to 15 minutes behind the pages.
 
@@ -112,7 +115,7 @@ An index can be up to 15 minutes behind the pages.
 private page cannot appear in the box's indexes or counts. We bump `FILTER_VERSION` so existing
 exports are rebuilt.
 
-Files under `indexes/` count as infrastructure pages, like `index.md`: search, read, the orphan
+The `indexes/index-*.md` files count as infrastructure pages, like `index.md`: search, read, the orphan
 check and the box's context builder (`boxlib.py`, which keeps its own copy of the rule) skip them.
 
 ### Instructions to agents
@@ -124,20 +127,50 @@ say: write the page with a `summary`, and never edit an index.
 ## Migration and rollout
 
 Old code treats a page with an unknown key as private. If we added summaries first, the box would
-lose every public page and the repo registry on the laptop would treat every page as private. So
-the order is:
+lose every public page and the repo registry on the laptop would treat every page as private. The
+laptop's new code also writes a summary into `repos.md`, so the box has to be updated before the
+laptop, or it would drop `repos.md`. The laptop in turn has to be updated before the migration,
+because the old repo registry refuses to run when a page has no frontmatter, and the generated
+subindexes have none. So the order is:
 
-1. Merge, then deploy to the droplet, the box and the laptop install
-   (`~/.local/share/hermes-harness-wiki`). Check that each one accepts a page with a `summary`.
-2. Just after a sync, run `hermes-wiki indexes --migrate` on the laptop. It copies each summary
-   from `index.md` into its page and generates the indexes, for one commit. It aborts without
-   writing if any entry has no page or any page has no entry, if a page's body would change, or if
-   a page's private/public status would change.
-3. Update `CONVENTIONS.md`, the prompts and the skills.
-4. Check the next sync, the box export, and the next curator run.
+1. Merge. The droplet deploys itself within 15 minutes. Then deploy the box, and the laptop
+   install (`~/.local/share/hermes-harness-wiki`) last. Check that the droplet and the box accept a
+   page with a `summary` before touching the laptop.
+2. On the laptop, run `hermes-wiki repos` and one `hermes-wiki todo` command, so that the three
+   generated pages get their summaries from their own renderers.
+3. On the droplet, stop the sync timer, run one sync, run `hermes-wiki indexes --migrate` on the
+   droplet's own working tree inside the sandbox container, run a second sync, and start the timer.
+4. Update `CONVENTIONS.md`, the prompts and the skills.
+5. Check the next sync, the box export, and the next curator run.
 
-To undo it, revert the migration commit. The old `index.md` comes back and the generator switches
-itself off.
+We migrate on the droplet because Hermes edits its working tree directly. The new `summary` line
+goes right after `updated:` on 358 of the 398 pages, and Hermes changes that line whenever it edits
+a page. If the migration arrived from the laptop, any page edited since the last sync would give a
+rebase conflict and stop the sync. So would any new line in `index.md`. We reproduced both on
+scratch clones on 2026-12-17.
+
+`--migrate` copies each summary from `index.md` into its page, turns `[[links]]` in it into plain
+text, and generates the indexes. It leaves a page that already has a summary as it is, and it skips
+the three generated pages. It checks everything first and aborts without writing if:
+
+- an index entry has no page, or a page has neither an entry nor a summary;
+- a page has two entries, or an entry has no text;
+- a page's body or its private/public status would change;
+- `TAGS.md` is missing or empty, because the generator would then fail after the pages were written;
+- the summary of a public page links to a private page.
+
+To undo it, we restore the last hand-written `index.md` and delete the generated files in one
+commit, pushed from the laptop:
+
+```
+git checkout <migration commit>^ -- index.md
+git rm -q 'indexes/index-*.md'
+```
+
+The generator switches itself off at the droplet's next sync. The summaries can stay, because the
+deployed code accepts them. Pages added since the migration need an index line by hand. Reverting
+the migration commit does not work: it conflicts on `index.md` and the subindexes as soon as the
+generator has committed one update.
 
 ## Tests
 
@@ -147,9 +180,12 @@ itself off.
 | Every page is in at least one subindex, on the fixture wiki | a type or tag missing from the fixed order |
 | A truncated `index.md` is rebuilt by one sync run (real git repos) | skipping the restore or generate step |
 | Sync without `indexes/` leaves `index.md` unchanged | removing the gate |
+| After the undo commit, a sync leaves the restored `index.md` alone | a gate that reads the working tree or a stale `HEAD` |
+| A page saved as `indexes/foo.md` survives a sync | deleting everything in `indexes/` |
 | A failing generator still pushes pages and exits 1 | failing before the push; hiding the error |
 | Export of a wiki with a private page has no trace of its name, summary or count | generating from all pages |
 | Migration keeps every body and private/public status; it aborts on an entry with no page | rewriting whole pages; skipping unmatched entries |
+| Migration aborts when a public page's summary links to a private page, and writes nothing | dropping the check; writing before checking |
 | A summary with quotes, `:` and `#` survives a write and a read | unquoted output |
 | Running the generator twice gives the same files | a date or unstable order in the output |
 
