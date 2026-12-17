@@ -52,7 +52,7 @@ def _item(r: Record, box: str, with_project: bool, lead: str | None,
 
 
 def render(records: list[Record], today: date) -> str:
-    meta = {"type": "log", "tags": ["people"]}
+    meta = {"type": "log", "tags": ["people"], "summary": "open follow-ups that agents left for the owner"}
     latest = _latest_date(records)
     if latest:
         meta["updated"] = latest

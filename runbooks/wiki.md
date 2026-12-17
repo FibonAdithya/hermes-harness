@@ -18,7 +18,7 @@ export it fails with "Failed to connect to bus: No medium found".
 
 | Where | What | Source |
 |---|---|---|
-| droplet | `~/.local/bin/hermes-wiki-sync.sh` (symlink), pull-rebase then push | `droplet/hermes-wiki-sync.sh`, `droplet/wiki-git-sync.sh` |
+| droplet | `~/.local/bin/hermes-wiki-sync.sh` (symlink): pull-rebase, regenerate the indexes, push (see "Generated indexes") | `droplet/hermes-wiki-sync.sh`, `droplet/wiki-git-sync.sh` |
 | droplet | `~/.hermes/scripts/wiki-worklist.py` (copy; Hermes only runs `--script` files from there), refreshed by `harness-pull` | `droplet/wiki-worklist.py` |
 | droplet | `~/.hermes/skills/wiki/delegate-with-context/` | `droplet/skills/delegate-with-context/` |
 | droplet | `todo-nightly.timer` (00:45) runs `todo-nightly.service`, which runs `~/.local/bin/todo-nightly.sh` (symlink) | `droplet/units/todo-nightly.{service,timer}`, `droplet/todo-nightly.sh` |
@@ -643,6 +643,249 @@ fails with `Permission denied (publickey)`; with the agent it succeeds. The unit
 sets `SSH_AUTH_SOCK=%t/keyring/ssh`; if the agent socket ever moves, change that
 line in `wiki/units/hermes-wiki-repos.service` and rerun the installer.
 
+## Generated indexes
+
+`index.md` and the `indexes/index-<tag>.md` files (the subindexes) are generated
+from the frontmatter of the pages. `index.md` lists the tags in use, each with
+its page count and a link to its subindex. A subindex lists the pages with that
+tag, each with its `summary`. Pages with no tag from `TAGS.md` are in
+`indexes/index-untagged.md`. Design:
+`docs/ai/specs/2026-12-17-wiki-generated-index-design.md`.
+
+The droplet's 15-minute sync (`droplet/wiki-git-sync.sh`) writes these files. It
+discards local edits to them, snapshots the other pages, pulls, regenerates the
+indexes, commits them as `wiki: regenerate indexes` if they changed, and pushes.
+To change an entry, change the page's `summary` or `tags`, because an edit to
+the index itself is lost. The sync treats only `index.md` and files named
+`indexes/index-[a-z0-9-]+.md` as generated. Any other file in `indexes/` is an
+ordinary page.
+
+To regenerate the indexes of a checkout by hand:
+
+```
+hermes-wiki indexes --root DIR
+```
+
+The curator's worklist reports four problems with summaries under `lint`:
+`missing summary`, `summary is N characters, over 300`, `summary contains a
+[[link]]` and `summary links to a private page`. The curator fixes them. The last
+one is for a public page, and there the curator removes the mention of the private
+page, because its name would otherwise reach the box.
+
+Scripts write `repos.md`, `repos-private.md`, `agent-todos.md` and `pr-digest.md`
+and replace the whole page each time, so a summary added by hand is lost. The
+worklist therefore reports no summary problems for these four pages, and the
+migration skips them. Their renderers write the summary. The one for
+`pr-digest.md` is in the research-assistant repo and does not write it yet, so the
+indexes list that page with `(no summary yet)` until it does.
+
+The public export on the box does not copy these files. It builds its own
+indexes from the public pages only, so private pages are neither listed nor
+counted. If a page's summary links to a page that the box cannot see, these indexes
+show `(no summary yet)` in its place. This covers the indexes only: the exported
+page still has its summary, with the link replaced by the linked page's name, as
+in page bodies.
+
+### When the generator is on
+
+The sync generates the indexes only while `HEAD` holds at least one subindex.
+The migration commit adds the first ones, so nothing changes before the
+migration, and the undo below also turns the generator off.
+
+If a commit removes all the subindexes by mistake, the generator turns off and
+no alert is sent. The sign is that new pages no longer appear in the indexes. To
+fix it, restore the files from git history in a clean, up-to-date clone of the
+wiki. First find the commit that removed them, usually the newest one listed:
+
+```
+git log --diff-filter=D --format='%h %ad %s' --name-only -- 'indexes/index-*.md'
+```
+
+Then restore the generated files from the commit before it. The `grep` selects
+only generated names, so an ordinary page in `indexes/` is not overwritten with an
+old version:
+
+```
+git ls-tree -z --name-only <that commit>^ indexes/ | LC_ALL=C grep -zxE 'indexes/index-[a-z0-9-]+\.md' | xargs -0 -r git checkout <that commit>^ --
+git diff --cached --stat   # must list only subindexes, all added
+git commit -m "wiki: restore the generated indexes"
+git push origin HEAD:main
+```
+
+The next sync brings them up to date.
+
+Deleting the files in the droplet's checkout without a commit does not turn the
+generator off, because the next sync restores them.
+
+### When the generator fails
+
+The run prints this on stderr and exits 1:
+
+```
+FATAL: index generation failed (see the error above); the pages were still synced
+```
+
+The pages were pushed, so no edit is lost, but the indexes stay out of date until
+a run succeeds. Read the line above the `FATAL` line, which gives the cause:
+
+```bash
+journalctl --user -u hermes-wiki-sync -n 20
+```
+
+The usual cause is `TAGS.md`: `hermes-wiki: indexes: TAGS.md is missing, empty or
+has no tags`. Restore `TAGS.md` in the wiki, and the next sync regenerates the
+indexes. The alert comes at the 4th failed run in a row, which is about 45
+minutes after the first failure.
+
+### Migration
+
+The migration is done once. It copies each summary from the hand-written
+`index.md` into its page and then generates the indexes. The order of the rollout
+is in the design, under "Migration and rollout".
+
+The live `CONVENTIONS.md` and the curator's live prompt must be updated in the same
+sitting as the migration, and before the next curator run at 01:00 UTC. Until then
+they do not list `summary` as an allowed key, so a curator run could remove the
+migrated summaries. Start only if there is time for both. Otherwise, pause the
+curator job `c13398050405` before the migration and resume it after both updates.
+This repo has no tested command for pausing a Hermes cron job, so find it on the
+droplet with `hermes cron --help`, and check with `hermes cron list` that the job
+is paused.
+
+Run it on a fresh clone first:
+
+```
+git clone git@github.com:FibonAdithya/hermes-wiki.git DIR
+hermes-wiki indexes --root DIR --migrate
+```
+
+If there is any problem, the command lists every problem, writes nothing and
+exits 1. Fix each listed problem in the live wiki (an `index.md` entry, a page or
+`TAGS.md`), then repeat with a new clone until it prints `migrated N pages`. One
+entry is known to need this: the one on line 285 (on 2026-12-17) has no dash after
+its link. Delete the clone without pushing it, because the real migration runs on
+the droplet's own checkout.
+
+Then migrate on the droplet. The script stops the timer and waits for a running
+sync to end, so that no sync runs during the migration. It syncs once before the
+migration and once after it. The `trap` starts the timer again however the script
+ends:
+
+```bash
+bash <<'EOF'
+set -euo pipefail
+trap 'systemctl --user start hermes-wiki-sync.timer' EXIT
+systemctl --user stop hermes-wiki-sync.timer
+while systemctl --user show -p ActiveState --value hermes-wiki-sync.service | grep -qE '^(activating|active|deactivating)$'; do sleep 2; done
+systemctl --user start hermes-wiki-sync.service   # fails, and ends the script, if the sync fails
+docker run --rm --network=none \
+  -v ~/.hermes/sandboxes/docker/default/home/hermes-wiki:/wiki \
+  -v ~/hermes-harness/wiki:/opt/wiki:ro \
+  -e PYTHONPATH=/opt/wiki \
+  hermes-sandbox:latest python3 -m hermes_wiki indexes --root /wiki --migrate
+systemctl --user start hermes-wiki-sync.service
+EOF
+systemctl --user is-active hermes-wiki-sync.timer
+journalctl --user -u hermes-wiki-sync -n 10
+```
+
+Expected: `migrated N pages`, then `active`, and the journal ends with `pushed`
+and no `FATAL`. If the script stops at the first sync or lists problems, it has
+migrated nothing: fix the cause and run it again. If the second sync exits 3,
+resolve the conflict by hand and keep both the `updated` and the `summary` lines
+(see "Sync fails").
+
+Then update the two live texts, in the same sitting:
+
+1. `CONVENTIONS.md`: run `hermes-wiki seed --force` on the laptop, as in step 4 of
+   "Rollout". `--force` replaces the live file, so first check that nobody has
+   changed it since the last seed. Then wait for one droplet sync.
+2. The curator prompt: run the scanner check in step 3 of "Rollout" on the droplet,
+   then set the prompt from the repo file:
+
+   ```bash
+   hermes cron edit c13398050405 --prompt "$(cat ~/hermes-harness/droplet/wiki-curator-prompt.md)"
+   ```
+
+If you paused the curator job, resume it now.
+
+The migration commit is the `wiki: auto-snapshot` commit that adds the subindexes.
+Find it in an up-to-date clone and record it in the table below, because the undo
+needs it. The command looks for the commit that added the subindex of the tag
+`coding`, because `indexes/index-*.md` would also match an ordinary page such as
+`indexes/index-My_Notes.md`:
+
+```
+git log --diff-filter=A --format='%h %s' -- indexes/index-coding.md | tail -n 1
+git show --stat <that commit> -- indexes   # must add one subindex for each tag in use
+```
+
+If a write is interrupted, run `--migrate` again. This is safe because it leaves a
+page that already has a summary alone. If it then reports `the wiki already has
+generated subindexes`, or `not an entry` for lines that link to `[[index-<tag>]]`,
+the pages are done, so run the same command without `--migrate` to finish.
+
+### Undo
+
+Undoing the migration restores the last hand-written `index.md` and deletes the
+subindexes in one commit, pushed from the laptop. Do not revert the migration
+commit instead: the revert conflicts on `index.md` and the subindexes as soon as
+the generator has committed one update.
+
+Do not revert the code either, and do not deploy an older commit to the box. The
+old code treats a page with an unknown key as private, and after the migration
+the public pages have a `summary`, so the box would lose all of them. Undo the
+index, not the code.
+
+1. Check that the droplet has nothing unpushed. Otherwise its next sync stops with
+   exit 3 on a rebase conflict. The wiki files there are root-owned, so run git in
+   the sandbox image:
+
+   ```bash
+   docker run --rm -v ~/.hermes/sandboxes/docker/default/home:/root -e HOME=/root hermes-sandbox:latest git -C /root/hermes-wiki log --oneline origin/main..HEAD
+   ```
+
+   If it prints nothing, go on. If it lists commits, do not push the undo yet:
+   wait for the next sync to push them, or fix the sync if it is failing (see
+   "Sync fails"), then check again.
+
+2. In a clean, up-to-date clone of the wiki on the laptop:
+
+   ```
+   git checkout <migration commit>^ -- index.md
+   git ls-files -z indexes | LC_ALL=C grep -zxE 'indexes/index-[a-z0-9-]+\.md' | xargs -0 -r git rm -q --
+   git diff --cached --stat
+   git commit -m "wiki: undo the generated indexes"
+   git push origin HEAD:main
+   ```
+
+   The migration commit is in the table below. Check the `--stat` output before you
+   commit: it must show only `index.md` changed and subindexes deleted. The `grep`
+   selects only generated names, so an ordinary page in `indexes/` stays.
+
+The generator turns itself off at the droplet's next sync. The summaries can stay
+in the pages, because the deployed code accepts them. Pages added since the
+migration need a line in `index.md` by hand. Also put back the previous
+`CONVENTIONS.md` and curator prompt, because the current ones tell agents not to
+edit the index.
+
+### Rollout (generated indexes)
+
+All times UTC.
+
+| check | result | MEASURED/ESTIMATED | command | when |
+|---|---|---|---|---|
+| droplet code accepts a page with a `summary` | not done | — | — | — |
+| box code accepts a page with a `summary`; page count unchanged | not done | — | — | — |
+| laptop updated; `repos.md`, `repos-private.md` and `agent-todos.md` have a `summary` | not done | — | — | — |
+| `--migrate` on a fresh clone lists no problem | not done | — | — | — |
+| migration (wiki `HEAD` before it, and the migration commit) | not done | — | — | — |
+| every page is in at least one subindex; next sync is clean | not done | — | — | — |
+| box export names no private page in its indexes | not done | — | — | — |
+| live `CONVENTIONS.md` and curator prompt updated before the next 01:00 run (or the curator job paused) | not done | — | — | — |
+| other cron prompts and skills updated | not done | — | — | — |
+| first curator run after the migration | not done | — | — | — |
+
 ## Day to day
 
 - **The curator's report** arrives on Telegram after 01:00 when it changed
@@ -668,6 +911,9 @@ line in `wiki/units/hermes-wiki-repos.service` and rerun the installer.
   If the alert cannot be sent, the next failed run tries again. The first good
   run after an alert sends `Wiki sync on the droplet recovered after N failed
   run(s).` and deletes the state file.
+- **Sync fails** with `FATAL: index generation failed`: the pages were pushed,
+  but the indexes were not regenerated. See "When the generator fails" under
+  "Generated indexes".
 
 ## Rollout log
 

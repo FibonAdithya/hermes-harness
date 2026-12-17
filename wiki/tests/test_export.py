@@ -2,7 +2,7 @@ import os
 
 import pytest
 
-from hermes_wiki import cli
+from hermes_wiki import cli, indexes
 from hermes_wiki.export import export_public
 from wikifixture import build_wiki
 
@@ -43,22 +43,6 @@ def test_link_variants_to_private_pages(tmp_path):
     export_public(src, dest, "h1", 1000)
     text = (dest / "epsilon.md").read_text()
     assert "See gamma, delta, [[beta#h]] and nope." in text
-
-
-def test_index_lines_filtered(tmp_path):
-    src = _src(tmp_path)
-    (src / "index.md").write_text("- [[alpha]] — a\n- [[gamma]] — g\n## Pages\n")
-    dest = tmp_path / "pub"
-    export_public(src, dest, "h1", 1000)
-    assert (dest / "index.md").read_text() == "- [[alpha]] — a\n## Pages\n"
-
-
-def test_index_line_with_mixed_links_dropped(tmp_path):
-    src = _src(tmp_path, index_lines=["- [[alpha]] and [[gamma]]"])
-    dest = tmp_path / "pub"
-    export_public(src, dest, "h1", 1000)
-    idx = (dest / "index.md").read_text()
-    assert "- [[alpha]] and" not in idx and "[[gamma" not in idx and "[[beta]]" in idx
 
 
 def test_swap_keeps_recent_exports(tmp_path):
@@ -181,18 +165,6 @@ def test_export_made_before_filter_version_is_rebuilt(tmp_path):
     assert not (tmp_path / "dest" / "leak.md").exists()
 
 
-def test_index_keeps_only_blank_heading_and_fully_visible_link_lines(tmp_path):
-    src = _src(tmp_path, index_lines=["", "## Money", "Salary review is with gamma in March.",
-                                      "  indented prose, no links", "- [[alpha]] and [[beta]]"])
-    dest = tmp_path / "pub"
-    export_public(src, dest, "h1", 1000)
-    lines = (dest / "index.md").read_text().splitlines()
-    assert "## Money" in lines and "" in lines and "- [[alpha]] and [[beta]]" in lines
-    assert "# Index" in lines
-    assert not [ln for ln in lines if "Salary" in ln or "prose" in ln]
-    assert all(ln == "" or ln.startswith("#") or "[[" in ln for ln in lines)
-
-
 def test_symlinked_pages_not_listed_or_exported(tmp_path):
     from hermes_wiki.pages import iter_pages
     src = _src(tmp_path)
@@ -253,9 +225,9 @@ def test_missing_or_empty_tags_md_fails_closed(tmp_path, tags_md):
     assert not {"alpha.md", "beta.md", "nights/2026-09-25.md"} & files
 
 
-def test_filter_version_is_v4():
+def test_filter_version_is_v5():
     from hermes_wiki import export as export_mod
-    assert export_mod.FILTER_VERSION == "filter-v4"
+    assert export_mod.FILTER_VERSION == "filter-v5"
 
 
 def test_v2_export_is_rebuilt_by_v3(tmp_path):
@@ -356,3 +328,90 @@ def test_export_pin_fails_when_page_loses_private_tag(tmp_path):
     dest = tmp_path / "pub"
     export_public(src, dest, "h1", 1000)
     assert "agent-todos.md" in _files(dest.resolve())  # control: the pin above does discriminate
+
+
+def _indexed_src(tmp_path, **kw):
+    src = _src(tmp_path, extra_tags={"finance": "money"}, extra_pages={
+        "secretpage": "---\ntype: topic\ntags: [cost, finance]\nsummary: SECRET-SUMMARY\nupdated: 2026-10-01\n---\nBody.\n"},
+        **kw)
+    indexes.generate(src)
+    return src
+
+
+def test_export_indexes_hold_public_pages_only(tmp_path):
+    src = _indexed_src(tmp_path)
+    assert (src / "indexes" / "index-finance.md").exists()  # the source index is not public
+    dest = tmp_path / "pub"
+    export_public(src, dest, "h1", 1000)
+    files = _files(dest)
+    assert {"index.md", "indexes/index-cost.md"} <= files
+    assert not {"indexes/index-finance.md", "indexes/index-people.md"} & files
+    for rel in files:
+        if rel == "index.md" or rel.startswith("indexes/"):
+            text = (dest / rel).read_text()
+            assert not any(w in text for w in ("secretpage", "gamma", "SECRET-SUMMARY")), rel
+    assert "[[index-cost]] (2)" in (dest / "index.md").read_text()
+
+
+def test_link_to_a_generated_index_becomes_text(tmp_path):
+    src = _indexed_src(tmp_path, unindexed={
+        "linker": "---\ntype: topic\ntags: [cost]\nupdated: 2026-10-01\n---\nSee [[index-people]] here.\n"})
+    dest = tmp_path / "pub"
+    export_public(src, dest, "h1", 1000)
+    text = (dest / "linker.md").read_text()
+    assert "See index-people here." in text and "[[index-people]]" not in text
+
+
+def test_v4_export_is_rebuilt_by_v5(tmp_path):
+    src = _src(tmp_path)
+    old = tmp_path / ".dest.500"
+    old.mkdir()
+    (old / ".source-head").write_text("a filter-v4\n")
+    (old / "CONVENTIONS.md").write_text("v4 output\n")
+    os.symlink(old.name, tmp_path / "dest")
+    assert export_public(src, tmp_path / "dest", "a", 1000) == 3
+    assert (tmp_path / "dest" / "CONVENTIONS.md").read_text() != "v4 output\n"
+
+
+def test_hand_written_index_is_ignored(tmp_path):
+    src = _src(tmp_path)  # never generated: the export still builds its own indexes
+    (src / "index.md").write_text("Hand-written HAND-PROSE about alpha.\n- [[alpha]] — a\n")
+    dest = tmp_path / "pub"
+    export_public(src, dest, "h1", 1000)
+    text = (dest / "index.md").read_text()
+    assert "HAND-PROSE" not in text and "[[index-cost]] (2)" in text
+    assert (dest / "indexes" / "index-cost.md").exists()
+
+
+def _page(name, summary):
+    return (f"---\ntype: topic\ntags: [cost]\nsummary: {summary}\nupdated: 2026-10-01\n---\nBody.\n")
+
+
+def test_summary_linking_to_a_hidden_page_is_withheld(tmp_path):
+    src = _src(tmp_path, extra_pages={
+        "pub1": _page("pub1", "Plan agreed with [[gamma]]"),
+        "pub2": _page("pub2", "Plan agreed with [[gamma|ALIAS-SECRET]]"),
+        "pub3": _page("pub3", "Builds on [[beta]]"),
+        "pub4": "---\ntype: topic\ntags: [cost]\nsummary: [a, b]\nupdated: 2026-10-01\n---\nBody.\n"})
+    dest = tmp_path / "pub"
+    export_public(src, dest, "h1", 1000)
+    text = (dest / "indexes" / "index-cost.md").read_text()
+    assert "- [[pub1]] — (no summary yet)" in text
+    assert "- [[pub2]] — (no summary yet)" in text
+    assert "- [[pub3]] — Builds on beta" in text
+    for rel in _files(dest):
+        body = (dest / rel).read_text()
+        assert "ALIAS-SECRET" not in body, rel
+        if rel.startswith("indexes/") or rel == "index.md":
+            assert "gamma" not in body, rel
+
+
+def test_tag_description_linking_to_a_hidden_page_is_withheld(tmp_path):
+    src = _src(tmp_path)
+    tags = (src / "TAGS.md").read_text().replace("spend and budgets", "spend on [[gamma|ALIAS-SECRET]]")
+    (src / "TAGS.md").write_text(tags)
+    dest = tmp_path / "pub"
+    export_public(src, dest, "h1", 1000)
+    front = (dest / "index.md").read_text()
+    assert "ALIAS-SECRET" not in front and "gamma" not in front
+    assert "[[index-cost]] (2)" in front

@@ -414,3 +414,10 @@ def test_purpose_does_not_end_at_an_abbreviation(tmp_path, abbr):
     body = f"Tools for agents, {abbr} Claude and Codex. Second sentence.\n"
     root = build_wiki(tmp_path, extra_tags=TAGS, extra_pages={"p": fm("[r]") + body})
     assert page_index(root)["r"][0].purpose == f"Tools for agents, {abbr} Claude and Codex."
+
+
+def test_generated_indexes_do_not_stop_the_scan(tmp_path):  # Catches: the registry failing after the migration
+    page_index(build_wiki(tmp_path / "ok", extra_tags=TAGS, extra_pages={"indexes/index-ops": "no frontmatter\n"}))
+    root = build_wiki(tmp_path / "bad", extra_tags=TAGS, extra_pages={"indexes/foo": "no frontmatter\n"})
+    with pytest.raises(OSError, match="indexes/foo"):
+        page_index(root)

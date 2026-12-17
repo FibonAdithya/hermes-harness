@@ -292,7 +292,7 @@ def test_unknown_key_is_private(key):  # rule 1c
 
 def test_every_page_key_is_allowed():
     meta = {"type": "topic", "tags": ["hermes"], "repos": ["a"], "updated": "2026-10-01",
-            "review_by": "2027-01-01"}
+            "review_by": "2027-01-01", "summary": "x"}
     assert set(meta) == schema.PAGE_KEYS
     assert schema.is_private(meta) is False
 
@@ -337,3 +337,20 @@ def test_empty_allowed_tags_makes_tagged_pages_private():
 def test_empty_tag_list_with_valid_type_stays_public():
     assert schema.is_private({"type": "topic", "tags": []}) is False
     assert schema.is_private({"type": "topic", "tags": []}, allowed_tags=set()) is False
+
+
+def test_summary_key_keeps_page_public():  # Catches: summary not added to PAGE_KEYS
+    assert not schema.is_private({"type": "topic", "tags": ["coding"], "summary": "x"}, {"coding"})
+
+
+@pytest.mark.parametrize("name,infra", [
+    ("index", True), ("TAGS", True), ("indexes/index-coding", True), ("indexes/index-research-results", True),
+    ("indexes/foo", False), ("index-coding", False), ("nights/index-coding", False), ("indexes/index-a/b", False)])
+def test_is_infra(name, infra):  # Catches: treating all of indexes/ as infrastructure; match() for fullmatch()
+    assert schema.is_infra(name) is infra
+
+
+def test_tag_descriptions(tmp_path):  # Catches: losing order or the text after the dash
+    (tmp_path / "TAGS.md").write_text("# Tags\n\n- tig — the TIG fleet — and machines\n- box\n")
+    assert list(schema.tag_descriptions(tmp_path).items()) == [("tig", "the TIG fleet — and machines"), ("box", "")]
+    assert schema.load_tags(tmp_path) == {"tig", "box"}

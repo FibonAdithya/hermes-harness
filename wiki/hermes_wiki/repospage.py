@@ -246,7 +246,10 @@ def _link(name: str) -> str:
 
 
 def render(rows: list[Row], *, private: bool, today: str, host_notes: list[str]) -> str:
-    meta = {"type": "log", "tags": ["coding", "finance"] if private else ["coding"], "updated": today}
+    summary = ("private repos, what they are for and where they are checked out" if private
+               else "every repo, what it is for and where it is checked out")
+    meta = {"type": "log", "tags": ["coding", "finance"] if private else ["coding"], "summary": summary,
+            "updated": today}
     lines = [NOTE, ""]
     if host_notes:
         lines += [f"- {_cell(n)}" for n in host_notes] + [""]

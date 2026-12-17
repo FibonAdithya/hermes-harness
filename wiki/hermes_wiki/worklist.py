@@ -5,7 +5,7 @@ from datetime import date
 from pathlib import Path
 
 from . import pages as pagelib
-from . import schema, secretscan
+from . import indexes, schema, secretscan
 from .frontmatter import parse
 
 _LAST = "￿"  # notes with no usable `created` sort after dated ones
@@ -130,18 +130,30 @@ def _key_problems(meta: dict) -> list[str]:
     return out
 
 
-def _lint(all_pages, tags: set[str]) -> list[dict]:
+def _links_to_private(summary: str, all_pages, tags: set[str]) -> bool:
+    hits = [pagelib.resolve(target, all_pages) for target in pagelib.links(summary)]
+    return any(p is not None and not p.infra and schema.is_private(p.meta, tags) for p in hits)
+
+
+def _summary_problems(page, all_pages, tags: set[str]) -> list[str]:
+    summary = page.meta.get("summary")
+    if not isinstance(summary, str) or not summary.strip():
+        return ["missing summary"]
     out = []
-    by_name = {p.name: p for p in all_pages}
-    indexed = set()
-    index = by_name.get("index")
-    if index is not None:
-        for target in pagelib.links(index.body):
-            hit = pagelib.resolve(target, all_pages)
-            if hit is None:
-                out.append({"page": "index", "problem": f"index line points to missing page: {_short(target)}"})
-            else:
-                indexed.add(hit.name)
+    if len(summary) > schema.SUMMARY_MAX:
+        out.append(f"summary is {len(summary)} characters, over {schema.SUMMARY_MAX}")
+    if pagelib.links(summary):
+        # A public page's summary reaches the box, so there the private page's name must go, not only the brackets.
+        if not schema.is_private(page.meta, tags) and _links_to_private(summary, all_pages, tags):
+            out.append("summary links to a private page")
+        else:
+            out.append("summary contains a [[link]]")
+    return out
+
+
+def _lint(all_pages, tags: set[str], summaries: bool) -> list[dict]:
+    """`summaries` is False until the wiki has generated subindexes, so a wiki that has not migrated is not flooded."""
+    out = []
     for p in all_pages:
         if p.meta is not None and not p.infra:
             out.extend({"page": p.name, "problem": prob} for prob in _key_problems(p.meta))
@@ -151,12 +163,12 @@ def _lint(all_pages, tags: set[str]) -> list[dict]:
             for t in _list(p.meta.get("tags")):
                 if t not in tags:
                     out.append({"page": p.name, "problem": f"unknown tag: {t}"})
-        if not p.infra:  # index lines are checked above; CONVENTIONS/TAGS hold example links
+        if summaries and p.meta is not None and not p.infra and p.name not in indexes.GENERATED_PAGES:
+            out.extend({"page": p.name, "problem": prob} for prob in _summary_problems(p, all_pages, tags))
+        if not p.infra:  # CONVENTIONS/TAGS hold example links
             for target in pagelib.links(p.body):
                 if pagelib.resolve(target, all_pages) is None:
                     out.append({"page": p.name, "problem": f"broken link: [[{_short(target)}]]"})
-        if not p.infra and p.name not in indexed:
-            out.append({"page": p.name, "problem": "missing from index.md"})
         for sid in secretscan.find_secrets(p.body):
             out.append({"page": p.name, "problem": f"secret pattern: {sid}"})
     return out
@@ -195,5 +207,5 @@ def build(root: Path, today: date, note_limit: int = 30, backfill_limit: int = 1
         "backfill": [p.name for p in nofm[:backfill_limit]],
         "orphans": orphans,
         "tag_proposals": dict(sorted(proposals.items())),
-        "lint": _lint(all_pages, tags),
+        "lint": _lint(all_pages, tags, indexes.enabled(root)),
     }

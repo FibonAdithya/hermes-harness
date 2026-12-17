@@ -222,10 +222,10 @@ def test_flagged_lint_line_withholds_only_that_line(shim, tmp_path, capsys):
 
 
 def test_filter_gardening_keeps_clean_entries(shim):
-    wl = _wl(lint=[{"page": "a", "problem": "broken link: [[BADPHRASE]]"}, {"page": "b", "problem": "missing from index.md"}],
+    wl = _wl(lint=[{"page": "a", "problem": "broken link: [[BADPHRASE]]"}, {"page": "b", "problem": "missing summary"}],
              orphans=["BADPHRASE-page", "fine"], tag_proposals={"BADPHRASE": 1, "ok": 2})
     kept, withheld = shim.filter_gardening(wl, lambda t: "Blocked" if "BADPHRASE" in t else "")
-    assert kept["lint"] == [{"page": "b", "problem": "missing from index.md"}]
+    assert kept["lint"] == [{"page": "b", "problem": "missing summary"}]
     assert kept["orphans"] == ["fine"] and kept["tag_proposals"] == {"ok": 2}
     assert "lint withheld for page a" in withheld
     assert all("BADPHRASE" not in w for w in withheld)
@@ -286,7 +286,9 @@ def test_curator_prompt_withheld_and_infra_rules():
             "and never reply `[SILENT]`.") in text
     assert "If the worklist is exactly `NOTHING TO DO`, reply with exactly `[SILENT]`." in text
     assert ("Never file a note into `index.md`, `CONVENTIONS.md` or `TAGS.md`. Change `TAGS.md` only through "
-            "`tag_proposals`, `index.md` only to keep its entries correct, and `CONVENTIONS.md` never.") in text
+            "`tag_proposals`, and `CONVENTIONS.md` never.") in text
+    assert "Never edit `index.md` or any `indexes/index-*.md` file; a script writes them." in text
+    assert "add its line to" not in text
     assert "Merging an orphan into another page counts toward the 5 operations." in text
 
 
@@ -294,7 +296,10 @@ def test_skill_names_delegate_context_field():
     text = SKILL.read_text(encoding="utf-8")
     assert "put the relevant page names and the key facts in `context`" in " ".join(text.split())
     assert "his agents" not in text
-    assert "rg -l '^tags:.*\\bfleet\\b' ~/hermes-wiki --glob '!inbox/**'" in text
+    # rg anchors a glob with a slash to the directory it runs in, so the globs need the leading `**/`.
+    skip = "~/hermes-wiki --glob '!**/inbox/**' --glob '!**/indexes/index-*'`"
+    assert f"`rg -il 'talos' {skip}" in text
+    assert f"`rg -l '^tags:.*\\bfleet\\b' {skip}" in text
 
 
 def test_skill_frontmatter_names_it():
@@ -318,14 +323,24 @@ def test_flagged_quarantine_reason_is_replaced(shim, tmp_path, capsys):
 
 def test_curator_prompt_search_skips_inbox_and_names_malformed_tags():
     text = " ".join(PROMPT.read_text(encoding="utf-8").split())
-    assert "rg -il '<key words>' ~/hermes-wiki --glob '!inbox/**'" in text
+    assert "`rg -il '<key words>' ~/hermes-wiki --glob '!**/inbox/**' --glob '!**/indexes/index-*'`" in text
     assert "`malformed tags`" in text
+
+
+def test_curator_prompt_keeps_private_names_out_of_public_summaries():
+    text = " ".join(PROMPT.read_text(encoding="utf-8").split())
+    assert ("For `summary links to a private page`, rewrite the summary so that it does not mention the linked "
+            "page at all.") in text
+    assert ("The summary of a page without `type: person` or a private tag must not name a page that has one, "
+            "because the coding box gets that summary.") in text
 
 
 def test_curator_prompt_states_page_keys_rule():
     text = " ".join(PROMPT.read_text(encoding="utf-8").split())
-    assert ("Pages need exactly the keys `type` and `tags`, plus optionally `repos`, `updated` and `review_by`; "
-            "a page missing a key or using any other key is hidden from the coding box until repaired.") in text
+    assert ("Pages need exactly the keys `type`, `tags` and `summary`, plus optionally `repos`, `updated` and "
+            "`review_by`; a page missing `type` or `tags`, or using any other key, is hidden from the coding box "
+            "until repaired. A page without a `summary` stays visible and is reported under `lint`.") in text
+    assert 'write a double quote inside it as `\\"`' in text
 
 
 def test_flagged_related_name_is_dropped_not_the_note(shim):

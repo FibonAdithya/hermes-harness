@@ -5,6 +5,10 @@ from pathlib import Path
 
 import pytest
 
+from hermes_wiki import indexes
+from wikifixture import build_wiki
+
+WIKI_PKG = Path(__file__).resolve().parents[1]
 SCRIPT = Path(__file__).resolve().parents[2] / "droplet" / "wiki-git-sync.sh"
 
 
@@ -223,3 +227,222 @@ def test_sync_restores_tracked_and_removes_untracked_in_one_run(repos, env):
     assert (droplet / "agent-todos.md").read_text() == "generated\n"
     assert "agent-todos.jsonl" not in git(origin, env, "ls-tree", "--name-only", "main")
     # catches: the new removal branch also deleting a tracked generated file instead of restoring it
+
+
+# --- generated indexes -------------------------------------------------------------------
+
+
+def page_text(summary=None, tags="ops"):
+    fm = f"type: topic\ntags: [{tags}]\nupdated: 2026-12-01\n"
+    if summary:
+        fm += f"summary: {summary}\n"
+    return f"---\n{fm}---\nBody.\n"
+
+
+@pytest.fixture
+def indexed(tmp_path, env):
+    """Like `repos`, but origin holds a wiki that has been through indexes.generate."""
+    env["PYTHONPATH"] = str(WIKI_PKG)
+    origin = tmp_path / "origin.git"
+    git(tmp_path, env, "init", "-q", "--bare", "-b", "main", str(origin))
+    seed = tmp_path / "seed"
+    git(tmp_path, env, "init", "-q", "-b", "main", str(seed))
+    build_wiki(seed)
+    indexes.generate(seed)
+    git(seed, env, "add", "index.md", "indexes", "TAGS.md", "CONVENTIONS.md", "inbox", "alpha.md",
+        "beta.md", "gamma.md", "delta.md", "nights")
+    git(seed, env, "commit", "-q", "-m", "init")
+    git(seed, env, "push", "-q", str(origin), "main")
+    droplet, outside = tmp_path / "droplet", tmp_path / "outside"
+    for d in (droplet, outside):
+        git(tmp_path, env, "clone", "-q", "-b", "main", str(origin), str(d))
+    return origin, droplet, outside
+
+
+def test_truncated_index_is_rebuilt(indexed, env):
+    origin, droplet, _ = indexed
+    before = git(origin, env, "rev-parse", "main")
+    whole = (droplet / "index.md").read_text()
+    sub = (droplet / "indexes/index-cost.md").read_text()
+    (droplet / "index.md").write_text("".join(whole.splitlines(True)[:2]))
+    (droplet / "indexes/index-cost.md").unlink()
+    r = run(droplet, env)
+    assert r.returncode == 0, r.stderr
+    assert "discarded local edits" in r.stderr
+    assert (droplet / "index.md").read_text() == whole
+    assert (droplet / "indexes/index-cost.md").read_text() == sub
+    assert git(origin, env, "rev-parse", "main") == before
+    # catches: no restore step
+
+
+def test_new_page_is_indexed_in_the_same_run(indexed, env):
+    origin, droplet, _ = indexed
+    (droplet / "fresh.md").write_text(page_text("Fresh page about ops."))
+    r = run(droplet, env)
+    assert r.returncode == 0, r.stderr
+    assert "- [[fresh]] — Fresh page about ops." in git(origin, env, "show", "main:indexes/index-ops.md")
+    assert git(origin, env, "log", "-1", "--format=%s", "main") == "wiki: regenerate indexes"
+    # catches: no generate step, or one before the snapshot
+
+
+def test_outside_page_is_indexed(indexed, env):
+    origin, droplet, outside = indexed
+    outside_push(outside, env, "far.md", page_text("Far page."))
+    r = run(droplet, env)
+    assert r.returncode == 0, r.stderr
+    assert "- [[far]] — Far page." in git(origin, env, "show", "main:indexes/index-ops.md")
+    # catches: generating before the pull
+
+
+def test_old_style_page_is_kept(indexed, env):
+    origin, droplet, _ = indexed
+    (droplet / "old.md").write_text(page_text())
+    with open(droplet / "index.md", "a") as f:
+        f.write("- [[old]] — hand-written line\n")
+    r = run(droplet, env)
+    assert r.returncode == 0, r.stderr
+    assert "old.md" in git(origin, env, "ls-tree", "--name-only", "main")
+    assert "- [[old]] — (no summary yet)" in git(origin, env, "show", "main:indexes/index-ops.md")
+    assert "hand-written line" not in git(origin, env, "show", "main:index.md")
+    # catches: losing the page along with the line
+
+
+def test_page_saved_in_indexes_is_kept(indexed, env):
+    origin, droplet, _ = indexed
+    (droplet / "indexes/foo.md").write_text(page_text())
+    (droplet / "indexes/index-zzz.md").write_text("forged\n")
+    (droplet / "indexes/index-yyy.md").write_text("forged\n")
+    git(droplet, env, "add", "indexes/index-yyy.md")
+    r = run(droplet, env)
+    assert r.returncode == 0, r.stderr
+    files = git(origin, env, "ls-tree", "--name-only", "main", "indexes/").splitlines()
+    assert "indexes/foo.md" in files
+    assert "indexes/index-zzz.md" not in files and "indexes/index-yyy.md" not in files
+    # catches: cleaning all of indexes/
+
+
+def test_without_indexes_nothing_is_generated(repos, env):
+    origin, droplet, _ = repos
+    (droplet / "index.md").write_text("- [[alpha]]\n")
+    r = run(droplet, env)
+    assert r.returncode == 0, r.stderr
+    assert git(origin, env, "show", "main:index.md") == "- [[alpha]]"
+    assert "indexes" not in git(origin, env, "ls-tree", "--name-only", "main").splitlines()
+    assert not (droplet / "indexes").exists()
+    # catches: removing the gate
+
+
+def test_failing_generator_still_pushes_pages(indexed, env):
+    origin, droplet, outside = indexed
+    git(outside, env, "rm", "-q", "TAGS.md")
+    git(outside, env, "commit", "-q", "-m", "drop tags")
+    git(outside, env, "push", "-q", "origin", "HEAD:main")
+    before_index = git(origin, env, "show", "main:index.md")
+    before_sub = git(origin, env, "show", "main:indexes/index-cost.md")
+    (droplet / "alpha.md").write_text("edited on the droplet\n")
+    r = run(droplet, env)
+    assert r.returncode == 1
+    assert "FATAL: index generation failed" in r.stderr
+    assert "TAGS.md" in r.stderr
+    assert git(origin, env, "show", "main:alpha.md") == "edited on the droplet"
+    assert git(origin, env, "show", "main:index.md") == before_index
+    assert git(origin, env, "show", "main:indexes/index-cost.md") == before_sub
+    # catches: failing before the push; hiding the error
+
+
+def test_undo_switches_the_generator_off(indexed, env):
+    origin, droplet, outside = indexed
+    git(outside, env, "rm", "-q", "-r", "indexes")
+    (outside / "index.md").write_text("# hand-written\n- [[alpha]]\n")
+    git(outside, env, "add", "index.md")
+    git(outside, env, "commit", "-q", "-m", "undo")
+    git(outside, env, "push", "-q", "origin", "HEAD:main")
+    for _ in range(2):
+        r = run(droplet, env)
+        assert r.returncode == 0, r.stderr
+    assert git(origin, env, "show", "main:index.md") == "# hand-written\n- [[alpha]]"
+    assert "indexes" not in git(origin, env, "ls-tree", "--name-only", "main").splitlines()
+    assert not (droplet / "indexes").exists()
+    # catches: a gate that uses the HEAD from before the pull
+
+
+# --- names that only look generated ---------------------------------------------------------
+
+
+def test_pages_named_like_subindexes_but_not_generated_are_kept(indexed, env):
+    origin, droplet, outside = indexed
+    outside_push(outside, env, "indexes/index-My_Notes.md", "tracked\n")
+    git(droplet, env, "pull", "-q", "origin", "main")
+    (droplet / "indexes/index-My_Notes.md").write_text("tracked, edited\n")
+    (droplet / "indexes/index-café.md").write_text("cafe\n")
+    (droplet / "indexes/index-2026.10.md").write_text("dots\n")
+    r = run(droplet, env)
+    assert r.returncode == 0, r.stderr
+    assert git(origin, env, "show", "main:indexes/index-My_Notes.md") == "tracked, edited"
+    assert git(origin, env, "show", "main:indexes/index-café.md") == "cafe"
+    assert git(origin, env, "show", "main:indexes/index-2026.10.md") == "dots"
+    # catches: a discard pathspec wider than the generated-name rule
+
+
+def test_page_moved_to_an_index_looking_name_is_kept(indexed, env):
+    origin, droplet, _ = indexed
+    git(droplet, env, "mv", "alpha.md", "indexes/index-Alpha.md")
+    r = run(droplet, env)
+    assert r.returncode == 0, r.stderr
+    assert "Alpha covers the deploy pipeline." in git(origin, env, "show", "main:indexes/index-Alpha.md")
+    # catches: a wide pathspec that reverts the staged rename and loses the page
+
+
+def test_symlinked_index_and_indexes_dir_are_replaced_by_real_files(indexed, env, tmp_path):
+    origin, droplet, _ = indexed
+    (droplet / "index.md").unlink()
+    (droplet / "index.md").symlink_to("alpha.md")
+    pages = tmp_path / "elsewhere"
+    pages.mkdir()
+    for f in (droplet / "indexes").iterdir():
+        f.rename(pages / f.name)
+    (droplet / "indexes").rmdir()
+    (droplet / "indexes").symlink_to(pages)
+    (droplet / "fresh.md").write_text(page_text("Fresh."))
+    r = run(droplet, env)
+    assert r.returncode == 0, r.stderr
+    tree = git(origin, env, "ls-tree", "-r", "main").splitlines()
+    modes = {line.split("\t")[1]: line.split()[0] for line in tree}
+    assert modes["index.md"] == "100644"
+    assert all(m == "100644" for n, m in modes.items() if n.startswith("indexes/"))
+    assert {"alpha.md", "fresh.md"} <= set(modes)
+    # guards: a symlink standing in for a generated path never reaches origin or costs a page
+
+
+def test_failed_push_of_indexes_is_repaired_by_the_next_run(indexed, env):
+    origin, droplet, outside = indexed
+    hook = origin / "hooks" / "pre-receive"
+    hook.write_text("#!/bin/sh\nexit 1\n")
+    hook.chmod(0o755)
+    (droplet / "fresh.md").write_text(page_text("Fresh."))
+    assert run(droplet, env).returncode == 1
+    hook.unlink()
+    outside_push(outside, env, "far.md", page_text("Far."))
+    r = run(droplet, env)
+    assert r.returncode == 0, r.stderr
+    files = git(origin, env, "ls-tree", "--name-only", "main").splitlines()
+    assert "fresh.md" in files and "far.md" in files
+    sub = git(origin, env, "show", "main:indexes/index-ops.md")
+    assert "[[fresh]] — Fresh." in sub and "[[far]] — Far." in sub
+    # guards: a push that fails once leaves no state the next run trips over
+
+
+def test_forged_subindex_is_not_pushed_when_generation_fails(indexed, env):
+    # With a working generator an untracked subindex is deleted as stale anyway, so the
+    # removal in the discard step only shows when generation fails.
+    origin, droplet, outside = indexed
+    git(outside, env, "rm", "-q", "TAGS.md")
+    git(outside, env, "commit", "-q", "-m", "drop tags")
+    git(outside, env, "push", "-q", "origin", "HEAD:main")
+    (droplet / "indexes/index-forged.md").write_text("forged\n")
+    (droplet / "indexes/index-staged.md").write_text("forged\n")
+    git(droplet, env, "add", "indexes/index-staged.md")
+    assert run(droplet, env).returncode == 1
+    files = git(origin, env, "ls-tree", "--name-only", "main", "indexes/").splitlines()
+    assert "indexes/index-forged.md" not in files and "indexes/index-staged.md" not in files
+    # catches: dropping the removal of matching files that HEAD lacks

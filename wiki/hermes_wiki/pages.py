@@ -4,7 +4,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from .frontmatter import parse
-from .schema import INFRA_PAGES, word_count
+from .schema import is_infra, word_count
 
 _LINK = re.compile(r"\[\[([^\]|#]+)(?:[|#][^\]]*)?\]\]")
 _TOKEN = re.compile(r"[a-z0-9]{5,}")
@@ -44,7 +44,7 @@ def iter_pages(root: Path) -> list[Page]:
             continue
         name = rel.with_suffix("").as_posix()
         meta, body = parse(text)
-        out.append(Page(name, path, meta, body, word_count(body), name in INFRA_PAGES))
+        out.append(Page(name, path, meta, body, word_count(body), is_infra(name)))
     return sorted(out, key=lambda p: p.name)
 
 

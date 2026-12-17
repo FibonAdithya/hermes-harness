@@ -10,7 +10,7 @@ Use this every time you call `run_task` or `delegate_task`. The wiki at `~/herme
 ## Find the pages
 
 1. Pick two or three key words from the task: the repo name, the service, the problem.
-2. Search the wiki, for example `rg -il 'talos' ~/hermes-wiki --glob '!inbox/**'`. To narrow by tag, `rg -l '^tags:.*\bfleet\b' ~/hermes-wiki --glob '!inbox/**'`.
+2. Search the wiki, for example `rg -il 'talos' ~/hermes-wiki --glob '!**/inbox/**' --glob '!**/indexes/index-*'`. To narrow by tag, `rg -l '^tags:.*\bfleet\b' ~/hermes-wiki --glob '!**/inbox/**' --glob '!**/indexes/index-*'`.
 3. Open the most likely hits and keep only pages that would change what the worker does. Fewer, relevant pages beat many loose ones.
 
 A page name is its path inside the wiki without `.md`, for example `hermes-harness` or `nights/2026-10-25`.

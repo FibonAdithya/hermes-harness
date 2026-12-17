@@ -10,15 +10,17 @@ NOTE_KINDS = {"fact", "decision", "gotcha", "how-to", "status", "person", "idea"
 SOURCES = {"claude-laptop", "claude-box", "import-claude-memory"}
 PRIVATE_TYPES = {"person"}
 PRIVATE_TAGS = {"finance", "investing", "health", "people"}
-PAGE_KEYS = {"type", "tags", "repos", "updated", "review_by"}  # any other key makes a page private
+PAGE_KEYS = {"type", "tags", "repos", "updated", "review_by", "summary"}  # any other key makes a page private
 INFRA_PAGES = {"index", "CONVENTIONS", "TAGS"}
+SUMMARY_MAX = 300
 PAGE_WORD_CAP = 1500
 NOTE_WORD_CAP = 300
 NOTE_CHAR_CAP = 4000  # 300 words of technical text with paths can pass 3,000 characters
 META_CHAR_CAP = 500  # any one frontmatter string, including list items
 MAX_TAGS = 40
 
-_TAG_LINE = re.compile(r"^- ([a-z0-9-]+)\b")
+_TAG_LINE = re.compile(r"^- ([a-z0-9-]+)\b(.*)$")
+_GENERATED_INDEX = re.compile(r"indexes/index-[a-z0-9-]+")
 _SUGGEST = re.compile(r"^[a-z0-9-]+$")
 _WORD = re.compile(r"[a-z0-9-]+")
 _PUNCT = " \t\r\n\"'[]"
@@ -29,20 +31,33 @@ def word_count(text: str) -> int:
     return len(text.split())
 
 
-def load_tags(root: Path) -> set[str]:
+def is_infra(name: str) -> bool:
+    """Pages that are not content: the fixed ones and the generated `indexes/index-<tag>` pages."""
+    return name in INFRA_PAGES or _GENERATED_INDEX.fullmatch(name) is not None
+
+
+def tag_descriptions(root: Path) -> dict[str, str]:
+    """Tag to description, in file order; the description is "" when the line has none."""
     path = Path(root) / "TAGS.md"
     if path.is_symlink():  # fail closed: a symlink could point anywhere
-        return set()
+        return {}
     try:
         text = path.read_text(encoding="utf-8")
     except OSError:
-        return set()
-    tags = set()
+        return {}
+    tags: dict[str, str] = {}
     for line in text.splitlines():
         m = _TAG_LINE.match(line)
         if m:
-            tags.add(m.group(1))
+            rest = m.group(2).lstrip(" ")
+            if rest[:1] in ("—", "-"):
+                rest = rest[1:]
+            tags[m.group(1)] = rest.strip()
     return tags
+
+
+def load_tags(root: Path) -> set[str]:
+    return set(tag_descriptions(root))
 
 
 def normal_tag(t: str) -> str:
