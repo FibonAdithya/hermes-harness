@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Pull, commit and push the Hermes wiki every 15 minutes (hermes-wiki-sync.timer).
 # Invoked through the ~/.local/bin symlink; the git logic lives in
-# wiki-git-sync.sh next to this file and runs inside the sandbox container.
+# wiki-git-sync.sh next to this file and runs inside the sandbox container, with the
+# repo's wiki/ package mounted read-only for the index generator.
 #
 # Failed runs are counted in $HOME/.hermes/state/wiki-sync-failing. The owner gets
 # one Telegram alert per failing streak (through remind-owner.sh next to this file):
@@ -31,7 +32,9 @@ else
   docker run --rm \
     -v "$SBX:/root" \
     -v "$here/wiki-git-sync.sh:/opt/wiki-git-sync.sh:ro" \
+    -v "$here/../wiki:/opt/wiki:ro" \
     -e HOME=/root \
+    -e PYTHONPATH=/opt/wiki \
     hermes-sandbox:latest \
     bash /opt/wiki-git-sync.sh /root/hermes-wiki >"$out" 2>"$err" || rc=$?
 fi

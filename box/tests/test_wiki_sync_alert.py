@@ -19,6 +19,7 @@ from pathlib import Path
 import pytest
 
 DROPLET = Path(__file__).resolve().parents[2] / "droplet"
+WIKI_PKG = DROPLET.parent / "wiki"
 SCRIPT = DROPLET / "hermes-wiki-sync.sh"
 
 DOCKER = """#!/usr/bin/env bash
@@ -295,10 +296,14 @@ def test_docker_gets_todays_arguments(tmp_path):
     b.run(0)
     sbx = b.home / ".hermes/sandboxes/docker/default/home"
     (args,) = [json.loads(x) for x in b.docker_log.read_text().splitlines()]
+    (src,) = [a.rsplit(":/opt/wiki:ro", 1)[0] for a in args if a.endswith(":/opt/wiki:ro")]
+    assert os.path.realpath(src) == str(WIKI_PKG.resolve())  # catches: a package the container cannot import
     assert args == ["run", "--rm",
                     "-v", f"{sbx}:/root",
                     "-v", f"{DROPLET / 'wiki-git-sync.sh'}:/opt/wiki-git-sync.sh:ro",
+                    "-v", f"{src}:/opt/wiki:ro",
                     "-e", "HOME=/root",
+                    "-e", "PYTHONPATH=/opt/wiki",
                     "hermes-sandbox:latest",
                     "bash", "/opt/wiki-git-sync.sh", "/root/hermes-wiki"]
     assert b.calls() == []
