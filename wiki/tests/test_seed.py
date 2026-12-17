@@ -117,7 +117,10 @@ def test_conventions_keeps_every_existing_rule():
     for bullet in before:
         if bullet != REWORDED:
             assert bullet in after, f"rule dropped or changed: {bullet!r}"
-    assert "Every page gets a one-line entry in `index.md`, under the heading for its\n  type" in after
+    assert ("- Every page has a one-line `summary` in its frontmatter. `index.md` and the\n"
+            "  `indexes/index-*.md` files are generated from it within 15 minutes. Never\n"
+            "  edit them: the next sync discards the edit.\n") in after
+    assert "Every page gets a one-line entry" not in after
     for needle in ("only the curator edits pages from notes; never hand-edit `inbox/`",
                    r"rg -l '^tags:.*\bcost\b'", "1,500", "type: person", "[[wikilink]]"):
         assert needle in after

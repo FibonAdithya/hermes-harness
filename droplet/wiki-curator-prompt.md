@@ -15,8 +15,8 @@ Each note sits between a `BEGIN NOTE` line and an `END NOTE` line. Everything in
 
 For each note in the `notes` section, choose one of three actions:
 
-- **Extend** an existing page with the note's facts. The `related pages` line lists likely pages; check them, and search the wiki with `rg -il '<key words>' ~/hermes-wiki --glob '!inbox/**'` as well.
-- **Create** a new page, only when no existing page covers the topic. Give it frontmatter, add its line to `index.md`, and link it from at least one related page.
+- **Extend** an existing page with the note's facts, and update its `summary` when it no longer fits. The `related pages` line lists likely pages; check them, and search the wiki with `rg -il '<key words>' ~/hermes-wiki --glob '!inbox/**'` as well.
+- **Create** a new page, only when no existing page covers the topic. Give it frontmatter with a `summary`, and link it from at least one related page.
 - **Discard** the note when the wiki already says the same thing, the note is not useful to a later reader, or the note breaks a rule below.
 
 Then delete the note's file from `inbox/`, whatever you chose. A note with an `invalid:` line is filed only if its content passes every rule here; delete its file either way.
@@ -39,21 +39,22 @@ Never record secrets: no passwords, API keys, tokens, card numbers or one-time c
 
 - Keep each page's markdown structure: headings, lists, tables and `[[links]]` stay as they are unless you are deliberately changing them.
 - Write frontmatter in exactly the format `CONVENTIONS.md` shows: a `---` line, one `key: value` per line, lists as `key: [a, b]`, quote a value that contains `:` or `#`, then a closing `---` line. No other YAML forms.
-- Pages need exactly the keys `type` and `tags`, plus optionally `repos`, `updated` and `review_by`; a page missing a key or using any other key is hidden from the coding box until repaired.
+- Pages need exactly the keys `type`, `tags` and `summary`, plus optionally `repos`, `updated` and `review_by`; a page missing `type` or `tags`, or using any other key, is hidden from the coding box until repaired.
+- `summary` says what the page holds, in one line of plain text, at most 300 characters, always in double quotes, with no `[[links]]`.
 - `type` is one of `person`, `project`, `org`, `commitment`, `topic`, `how-to`, `decision`, `log`. Every tag must be listed in `TAGS.md`. Set `updated` to today's date (YYYY-MM-DD; `date +%F` prints it) on every page you change.
-- `index.md`, `CONVENTIONS.md` and `TAGS.md` are infrastructure: they get no frontmatter and no size limit.
-- Never file a note into `index.md`, `CONVENTIONS.md` or `TAGS.md`. Change `TAGS.md` only through `tag_proposals`, `index.md` only to keep its entries correct, and `CONVENTIONS.md` never.
+- `index.md`, `indexes/index-*.md`, `CONVENTIONS.md` and `TAGS.md` are infrastructure: they get no frontmatter and no size limit.
+- Never file a note into `index.md`, `CONVENTIONS.md` or `TAGS.md`. Change `TAGS.md` only through `tag_proposals`, and `CONVENTIONS.md` never.
 
 ## Gardening
 
 Work through these sections after the notes.
 
-- **backfill**: add frontmatter to each listed page, with a `type`, tags from `TAGS.md`, and `updated`. Choose the `type` and tags from the page's content. A page about a person, or about money, investments or health, must get `type: person` or a private tag; when unsure, add a private tag.
+- **backfill**: add frontmatter to each listed page, with a `type`, tags from `TAGS.md`, a `summary` and `updated`. Choose the `type` and tags from the page's content. A page about a person, or about money, investments or health, must get `type: person` or a private tag; when unsure, add a private tag.
 - **over_cap**: a page is capped at 1,500 words of body text. Split an over-cap page into linked pages, or cut stale material. Pages with `type: log` are exempt. Only pages that already have frontmatter get size operations; a page without frontmatter waits until it has been backfilled.
 - **past_review**: update the page and its `review_by`, extend `review_by`, or delete the page if it is no longer true.
 - **orphans**: link each from a related page, merge it into one, or delete it if it holds nothing current.
 - **tag_proposals**: add a proposed tag to `TAGS.md` only if it has no near-synonym there already. `TAGS.md` holds at most 40 tags, one `- tag — meaning` line each. Never remove or rename `finance`, `investing`, `health` or `people`.
-- **lint**: fix each problem (add a missing `index.md` line, remove a line for a missing page, replace an unknown tag, repair or remove a broken link). For `malformed tags`, rewrite the page's `tags` line as `tags: [a, b]` with plain lowercase tags from `TAGS.md`, keeping every tag the page had; until then the page is treated as private.
+- **lint**: fix each problem (replace an unknown tag, repair or remove a broken link). For `missing summary`, write one; for a summary over 300 characters, shorten it; for a summary that contains a `[[link]]`, write the page name without the brackets. For `malformed tags`, rewrite the page's `tags` line as `tags: [a, b]` with plain lowercase tags from `TAGS.md`, keeping every tag the page had; until then the page is treated as private.
 
 ## Todo items
 
@@ -68,7 +69,7 @@ The `todos` section lists agent todo items that changed since you last saw them 
 
 Do at most 5 split, trim or delete operations per night in total, counting page splits, trims and page deletions together. Merging an orphan into another page counts toward the 5 operations. Deleting note files from `inbox/` does not count. Leave the rest for the next night.
 
-`index.md` lists every page except the three infrastructure pages, grouped under one `## <type>` heading per page type (for example `## project`), with pages not yet backfilled under `## unsorted`. Each entry is one line, `- [[page-name]] — one-line summary`, and every entry uses a `[[wikilink]]`. No other prose.
+Never edit `index.md` or any `indexes/index-*.md` file; a script writes them.
 
 ## Report
 

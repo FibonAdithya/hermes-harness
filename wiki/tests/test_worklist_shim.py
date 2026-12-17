@@ -222,10 +222,10 @@ def test_flagged_lint_line_withholds_only_that_line(shim, tmp_path, capsys):
 
 
 def test_filter_gardening_keeps_clean_entries(shim):
-    wl = _wl(lint=[{"page": "a", "problem": "broken link: [[BADPHRASE]]"}, {"page": "b", "problem": "missing from index.md"}],
+    wl = _wl(lint=[{"page": "a", "problem": "broken link: [[BADPHRASE]]"}, {"page": "b", "problem": "missing summary"}],
              orphans=["BADPHRASE-page", "fine"], tag_proposals={"BADPHRASE": 1, "ok": 2})
     kept, withheld = shim.filter_gardening(wl, lambda t: "Blocked" if "BADPHRASE" in t else "")
-    assert kept["lint"] == [{"page": "b", "problem": "missing from index.md"}]
+    assert kept["lint"] == [{"page": "b", "problem": "missing summary"}]
     assert kept["orphans"] == ["fine"] and kept["tag_proposals"] == {"ok": 2}
     assert "lint withheld for page a" in withheld
     assert all("BADPHRASE" not in w for w in withheld)
@@ -286,7 +286,9 @@ def test_curator_prompt_withheld_and_infra_rules():
             "and never reply `[SILENT]`.") in text
     assert "If the worklist is exactly `NOTHING TO DO`, reply with exactly `[SILENT]`." in text
     assert ("Never file a note into `index.md`, `CONVENTIONS.md` or `TAGS.md`. Change `TAGS.md` only through "
-            "`tag_proposals`, `index.md` only to keep its entries correct, and `CONVENTIONS.md` never.") in text
+            "`tag_proposals`, and `CONVENTIONS.md` never.") in text
+    assert "Never edit `index.md` or any `indexes/index-*.md` file; a script writes them." in text
+    assert "add its line to" not in text
     assert "Merging an orphan into another page counts toward the 5 operations." in text
 
 
@@ -324,8 +326,9 @@ def test_curator_prompt_search_skips_inbox_and_names_malformed_tags():
 
 def test_curator_prompt_states_page_keys_rule():
     text = " ".join(PROMPT.read_text(encoding="utf-8").split())
-    assert ("Pages need exactly the keys `type` and `tags`, plus optionally `repos`, `updated` and `review_by`; "
-            "a page missing a key or using any other key is hidden from the coding box until repaired.") in text
+    assert ("Pages need exactly the keys `type`, `tags` and `summary`, plus optionally `repos`, `updated` and "
+            "`review_by`; a page missing `type` or `tags`, or using any other key, is hidden from the coding box "
+            "until repaired.") in text
 
 
 def test_flagged_related_name_is_dropped_not_the_note(shim):

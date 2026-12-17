@@ -7,8 +7,9 @@ memory and the owner's second brain — both read it.
   `project-atlas.md`.
 - Entity pages are first-class. Prefer a page per **person**, **project**,
   **organisation**, and **standing commitment**.
-- Every page gets a one-line entry in `index.md`, under the heading for its
-  type (see "Index" below).
+- Every page has a one-line `summary` in its frontmatter. `index.md` and the
+  `indexes/index-*.md` files are generated from it within 15 minutes. Never
+  edit them: the next sync discards the edit.
 - Cross-link with `[[page-name]]` (no `.md`). Obsidian resolves these into a
   graph view, so link generously — an unlinked page is a lost page.
 - Before creating a page, `rg` the wiki to check it doesn't already exist.
@@ -22,8 +23,8 @@ memory and the owner's second brain — both read it.
 
 ## Frontmatter
 
-Every page except `index.md`, `CONVENTIONS.md` and `TAGS.md` starts with a
-frontmatter block in exactly this format:
+Every page except `index.md`, `indexes/index-*.md`, `CONVENTIONS.md` and
+`TAGS.md` starts with a frontmatter block in exactly this format:
 
 ```
 ---
@@ -32,6 +33,7 @@ tags: [hermes, droplet, cost]
 repos: [hermes-harness]
 updated: 2026-10-26
 review_by: 2026-11-26
+summary: "the droplet harness: deploys, cron jobs and skills"
 ---
 ```
 
@@ -41,6 +43,9 @@ review_by: 2026-11-26
 - `type` (required): one of `person`, `project`, `org`, `commitment`, `topic`,
   `how-to`, `decision`, `log`.
 - `tags` (required): each tag must be listed in `TAGS.md`.
+- `summary` (required): what the page holds, in one line of plain text, at most
+  300 characters, always in double quotes, with no `[[links]]`. Update it when
+  it no longer fits the page.
 - `repos` (optional): GitHub repository names the page is about.
 - `updated` (required): the date of the last change, `YYYY-MM-DD`.
 - `review_by` (optional): a date after which the page should be checked again;
@@ -69,15 +74,16 @@ note file.
 - `TAGS.md` holds at most 40 tags. `finance`, `investing`, `health` and
   `people` are never removed or renamed.
 - The curator does at most 5 split, trim or delete operations per night.
-- `index.md`, `CONVENTIONS.md` and `TAGS.md` have no frontmatter and no word
-  cap.
+- `index.md`, `indexes/index-*.md`, `CONVENTIONS.md` and `TAGS.md` have no
+  frontmatter and no word cap.
 
 ## Index
 
-`index.md` lists every page except `index.md`, `CONVENTIONS.md` and `TAGS.md`,
-grouped under one `## <type>` heading per page type (pages without frontmatter
-go under `## unsorted`). Each entry is one line, `- [[page-name]] — summary`, and
-every entry uses a `[[wikilink]]`. No other prose.
+`index.md` is the front page: for each tag in use it has the number of pages and
+a `[[wikilink]]` to that tag's subindex, `indexes/index-<tag>.md`. A subindex
+lists every page with the tag as `- [[page-name]] — summary`, grouped by page
+type, so a page with two tags is in two subindexes. Pages with no tag from
+`TAGS.md` are in `indexes/index-untagged.md`.
 
 ## Finding pages by tag
 
