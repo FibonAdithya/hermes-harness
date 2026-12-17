@@ -52,7 +52,7 @@ def test_render_deterministic_and_date_independent():
 
 def test_frontmatter_private():
     meta, _ = parse(render([rec("111111")], TODAY))
-    assert meta == {"type": "log", "tags": ["people"], "updated": "2026-11-10"}
+    assert meta == {"type": "log", "tags": ["people"], "summary": "open follow-ups that agents left for the owner", "updated": "2026-11-10"}
     assert schema.is_private(meta, allowed_tags={"people"}) is True
     # catches dropping the people tag or a wrong updated
 
@@ -87,7 +87,7 @@ def test_ticks_ignore_lookalikes():
 def test_render_empty_store():
     page = render([], TODAY)
     meta, _ = parse(page)
-    assert meta == {"type": "log", "tags": ["people"]}
+    assert meta == {"type": "log", "tags": ["people"], "summary": "open follow-ups that agents left for the owner"}
     assert schema.is_private(meta, allowed_tags={"people"}) is True
     assert ticks(page) == {}
     assert "Details of an item: `hermes-wiki todo show ID`" in page

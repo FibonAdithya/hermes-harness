@@ -1,6 +1,7 @@
 ---
 type: log
 tags: [people]
+summary: "open follow-ups that agents left for the owner"
 updated: 2026-11-18
 ---
 <!-- data: c92908c67c57c8afed2e390f8709a8e264aa5ffb8765951e150ca30fb5281b46 -->

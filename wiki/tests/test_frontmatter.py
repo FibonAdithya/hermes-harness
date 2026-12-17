@@ -1,3 +1,5 @@
+import pytest
+
 from hermes_wiki import frontmatter
 
 
@@ -57,3 +59,10 @@ def test_list_items_are_unquoted():
 def test_repeated_key_is_not_frontmatter():
     text = "---\ntype: topic\ntags: [finance]\ntags: [hermes]\n---\nx\n"
     assert frontmatter.parse(text) == (None, text)
+
+
+@pytest.mark.parametrize("s", ['plain', 'a: b # c', 'says "no" twice', "it's 5 – 6"])
+def test_summary_is_always_quoted_and_round_trips(s):  # Catches: quoting only when _scalar sees a special character
+    text = frontmatter.dump({"type": "topic", "summary": s}, "body\n")
+    assert 'summary: "' in text
+    assert frontmatter.parse(text) == ({"type": "topic", "summary": s}, "body\n")

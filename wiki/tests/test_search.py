@@ -184,3 +184,11 @@ def test_public_only_hides_tags_missing_from_tags_md(tmp_path):
         sr.read(root, "odd", public_only=True)
     hub = build_wiki(tmp_path / "hub", extra_pages={**extra, "hub": "---\ntype: topic\ntags: [ops]\n---\nSee [[odd]].\n"})
     assert "linked: odd" not in sr.read(hub, "hub", follow_links=True, public_only=True)
+
+
+def test_generated_indexes_are_skipped(tmp_path):  # Catches: Page.infra still using INFRA_PAGES
+    page = "---\ntype: topic\ntags: [cost]\n---\nzorkword here\n"
+    root = build_wiki(tmp_path, extra_pages={"indexes/index-cost": page, "indexes/foo": page})
+    assert names(sr.search(root, "zorkword")) == ["indexes/foo"]
+    with pytest.raises(sr.PageNotFound):
+        sr.read(root, "indexes/index-cost")

@@ -178,7 +178,7 @@ def test_one_commit_with_four_files_and_owner_sections_intact(cfg, tmp_path):
     assert sorted(files) == [".gitignore", "agent-todos.jsonl", "agent-todos.md", "todos.md"]
     assert files[".gitignore"] == ".todo-suggestions.jsonl\n"
     assert loads(files["agent-todos.jsonl"]) == sorted(records, key=lambda r: r.id)
-    assert files["agent-todos.md"].startswith("---\ntype: log\ntags: [people]\nupdated: ")
+    assert files["agent-todos.md"].startswith("---\ntype: log\ntags: [people]\nsummary: \"open follow-ups that agents left for the owner\"\nupdated: ")
     new = files["todos.md"]
     start = old.index("## Agent follow-ups")
     end = old.index("## See also")

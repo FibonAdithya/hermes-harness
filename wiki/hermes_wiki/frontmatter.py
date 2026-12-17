@@ -49,9 +49,13 @@ def parse(text: str) -> tuple[dict | None, str]:
     return meta, "".join(lines[end + 1 :])
 
 
+def _quote(v: str) -> str:
+    return '"' + v.replace('"', '\\"') + '"'
+
+
 def _scalar(v: str) -> str:
     if any(c in v for c in ':#"[') or v != v.strip():
-        return '"' + v.replace('"', '\\"') + '"'
+        return _quote(v)
     return v
 
 
@@ -61,6 +65,6 @@ def dump(meta: dict, body: str) -> str:
         if isinstance(val, list):
             out.append(f"{key}: [{', '.join(str(x) for x in val)}]\n")
         else:
-            out.append(f"{key}: {_scalar(str(val))}\n")
+            out.append(f"{key}: {_quote(str(val)) if key == 'summary' else _scalar(str(val))}\n")
     out.append("---\n")
     return "".join(out) + body
