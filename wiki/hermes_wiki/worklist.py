@@ -130,15 +130,24 @@ def _key_problems(meta: dict) -> list[str]:
     return out
 
 
-def _summary_problems(meta: dict) -> list[str]:
-    summary = meta.get("summary")
+def _links_to_private(summary: str, all_pages, tags: set[str]) -> bool:
+    hits = [pagelib.resolve(target, all_pages) for target in pagelib.links(summary)]
+    return any(p is not None and not p.infra and schema.is_private(p.meta, tags) for p in hits)
+
+
+def _summary_problems(page, all_pages, tags: set[str]) -> list[str]:
+    summary = page.meta.get("summary")
     if not isinstance(summary, str) or not summary.strip():
         return ["missing summary"]
     out = []
     if len(summary) > schema.SUMMARY_MAX:
         out.append(f"summary is {len(summary)} characters, over {schema.SUMMARY_MAX}")
     if pagelib.links(summary):
-        out.append("summary contains a [[link]]")
+        # A public page's summary reaches the box, so there the private page's name must go, not only the brackets.
+        if not schema.is_private(page.meta, tags) and _links_to_private(summary, all_pages, tags):
+            out.append("summary links to a private page")
+        else:
+            out.append("summary contains a [[link]]")
     return out
 
 
@@ -154,8 +163,8 @@ def _lint(all_pages, tags: set[str], summaries: bool) -> list[dict]:
             for t in _list(p.meta.get("tags")):
                 if t not in tags:
                     out.append({"page": p.name, "problem": f"unknown tag: {t}"})
-        if summaries and p.meta is not None and not p.infra:
-            out.extend({"page": p.name, "problem": prob} for prob in _summary_problems(p.meta))
+        if summaries and p.meta is not None and not p.infra and p.name not in indexes.GENERATED_PAGES:
+            out.extend({"page": p.name, "problem": prob} for prob in _summary_problems(p, all_pages, tags))
         if not p.infra:  # CONVENTIONS/TAGS hold example links
             for target in pagelib.links(p.body):
                 if pagelib.resolve(target, all_pages) is None:

@@ -16,7 +16,9 @@ BANNER = "<!-- Generated from page frontmatter. Edits are lost; change the page'
 _WIKILINK = re.compile(r"\[\[([^\]|#]*)(?:#[^\]|]*)?(?:\|([^\]]*))?\]\]")
 _GENERATED = re.compile(r"index-[a-z0-9-]+\.md")
 _ENTRY = re.compile(r"- \[\[([^\]|]*)(?:\|[^\]]*)?\]\] +[—–-](?: +(.*))?")
-GENERATED_PAGES = ("agent-todos", "repos", "repos-private")  # their renderers write the summary
+# Scripts rewrite these pages, so a summary added by hand is lost: their renderers write it.
+# `pr-digest` is rendered by the research-assistant repo.
+GENERATED_PAGES = ("agent-todos", "pr-digest", "repos", "repos-private")
 
 
 class IndexesError(Exception):

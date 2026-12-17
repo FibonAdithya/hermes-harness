@@ -487,10 +487,12 @@ def test_migrate_leaves_existing_and_generated_pages(tmp_path):
     own = '---\ntype: topic\ntags: [cost]\nsummary: "newer, mine"\n---\nx\n'
     generated = "---\ntype: log\ntags: [cost]\n---\nrendered\n"
     done = '---\ntype: log\ntags: [cost]\nsummary: "rendered"\n---\nrendered\n'
-    root = migrate_root(tmp_path, pages={"own": own, "repos": generated, "agent-todos": done})
+    root = migrate_root(tmp_path, pages={
+        "own": own, "repos": generated, "pr-digest": generated, "agent-todos": done})
     default_index(root, drop=("own", "repos", "agent-todos"), extra=["- [[agent-todos]] — old text"])
-    before = {n: (root / f"{n}.md").read_bytes() for n in ("own", "repos", "agent-todos")}
-    assert indexes.migrate(root) == ["skipped repos: its renderer writes the summary", "migrated 5 pages"]
+    before = {n: (root / f"{n}.md").read_bytes() for n in ("own", "repos", "pr-digest", "agent-todos")}
+    assert indexes.migrate(root) == ["skipped pr-digest: its renderer writes the summary",
+                                     "skipped repos: its renderer writes the summary", "migrated 5 pages"]
     assert {n: (root / f"{n}.md").read_bytes() for n in before} == before
 
 
