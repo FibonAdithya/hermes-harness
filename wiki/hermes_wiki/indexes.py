@@ -1,10 +1,11 @@
 """Generated wiki indexes: the front page `index.md` and one `indexes/index-<tag>.md` per tag."""
 import os
 import re
+import shutil
 from pathlib import Path
 
-from . import schema
-from .pages import Page, iter_pages
+from . import frontmatter, schema
+from .pages import Page, iter_pages, links, resolve
 
 TYPE_ORDER = ("project", "topic", "decision", "how-to", "org", "person", "commitment", "log")
 UNTAGGED = "untagged"
@@ -14,6 +15,8 @@ BANNER = "<!-- Generated from page frontmatter. Edits are lost; change the page'
 
 _WIKILINK = re.compile(r"\[\[([^\]|#]*)(?:#[^\]|]*)?(?:\|([^\]]*))?\]\]")
 _GENERATED = re.compile(r"index-[a-z0-9-]+\.md")
+_ENTRY = re.compile(r"- \[\[([^\]|]*)(?:\|[^\]]*)?\]\](?:[ \t]*[—–-](.*))?")
+GENERATED_PAGES = ("agent-todos", "repos", "repos-private")  # their renderers write the summary
 
 
 class IndexesError(Exception):
@@ -121,3 +124,138 @@ def generate(root: Path, *, replace=os.replace) -> int:
     except OSError as e:
         raise IndexesError(str(e)) from e
     return changed
+
+
+def _insert_summary(text: str, summary: str) -> str | None:
+    """text with a `summary` line as the last frontmatter line, or None when it has no closing `---` the parser sees."""
+    lines = text.splitlines(keepends=True)
+    if not lines or lines[0].rstrip("\r\n") != "---":
+        return None
+    for i in range(1, min(len(lines), frontmatter._MAX_LINES)):
+        if lines[i].rstrip("\r\n") == "---":
+            before = lines[i - 1]
+            eol = "\r\n" if before.endswith("\r\n") else before[-1] if before[-1] in "\r\n" else None
+            if eol is None:
+                return None
+            line = f"summary: {frontmatter._quote(summary)}{eol}"
+            return "".join(lines[:i]) + line + "".join(lines[i:])
+    return None
+
+
+def _read(path: Path) -> str:
+    with open(path, encoding="utf-8", newline="") as f:  # strict: bad UTF-8 raises
+        return f.read()
+
+
+def _entries(root: Path, pages: list[Page], problems: list[str]) -> dict[str, str]:
+    """Page name to the raw summary text of its entry in index.md."""
+    path = root / "index.md"
+    if path.is_symlink():
+        problems.append("index.md is a symlink")
+        return {}
+    try:
+        text = _read(path)
+    except (OSError, UnicodeDecodeError) as e:
+        problems.append(f"index.md: cannot read it: {e}")
+        return {}
+    found: dict[str, str] = {}
+    for n, line in enumerate(text.splitlines(), 1):
+        if not line.startswith("- "):
+            continue
+        m = _ENTRY.fullmatch(line)
+        if m is None:
+            problems.append(f"index.md line {n}: not an entry: {line}")
+            continue
+        name, raw = m.group(1).strip(), (m.group(2) or "").strip()
+        page = resolve(name, pages)
+        if page is None:
+            problems.append(f"index.md line {n}: no page [[{name}]]")
+        elif page.name in found:
+            problems.append(f"index.md line {n}: a second entry for {page.name}")
+        elif not " ".join(plain(raw).split()):
+            problems.append(f"index.md line {n}: the entry for {page.name} has no text")
+        else:
+            found[page.name] = raw
+    return found
+
+
+def _migrated(page: Page, raw: str, pages: list[Page], tags: set[str]) -> tuple[str | None, list[str]]:
+    """The page's new text, or None with the problems that stop it."""
+    try:
+        text = _read(page.path)
+    except (OSError, UnicodeDecodeError) as e:
+        return None, [f"{page.name}: cannot read it: {e}"]
+    meta, body = frontmatter.parse(text)
+    if meta is None:
+        return None, [f"{page.name}: no frontmatter"]
+    private = schema.is_private(meta, tags)
+    if not private:
+        for target in links(raw):
+            hit = resolve(target, pages)
+            if hit is not None and not hit.infra and schema.is_private(hit.meta, tags):
+                return None, [f"{page.name}: its summary links to the private page {hit.name}"]
+    summary = " ".join(plain(raw).split())
+    new = _insert_summary(text, summary)
+    if new is None:
+        return None, [f"{page.name}: cannot place the summary line"]
+    meta2, body2 = frontmatter.parse(new)
+    if meta2 != {**meta, "summary": summary} or body2 != body or schema.is_private(meta2, tags) != private:
+        return None, [f"{page.name}: adding the summary changes how the page reads"]
+    return new, []
+
+
+def migrate(root: Path, *, replace=os.replace) -> list[str]:
+    """Move each page's summary from the hand-written index.md into the page's frontmatter, then generate.
+
+    Collects every problem before writing anything. Pages that already have a summary are left alone,
+    so after an interrupted run, running it again finishes the job."""
+    root = Path(root)
+    problems: list[str] = []
+    if enabled(root):
+        problems.append("the wiki already has generated subindexes")
+    if (root / "indexes").is_symlink():
+        problems.append("indexes is a symlink")
+    tags = schema.tag_descriptions(root)
+    if not tags:
+        problems.append("TAGS.md is missing, empty, a symlink or has no tags")
+    pages = iter_pages(root)
+    content = [p for p in pages if not p.infra]
+    if not content:
+        problems.append("the wiki has no pages")
+    entries = _entries(root, pages, problems)
+    report: list[str] = []
+    todo: list[tuple[Page, str]] = []
+    for page in content:
+        has_summary = page.meta is not None and "summary" in page.meta
+        if page.name in GENERATED_PAGES:
+            if not has_summary:
+                report.append(f"skipped {page.name}: its renderer writes the summary")
+            continue
+        if has_summary:
+            continue
+        if page.name not in entries:
+            problems.append(f"{page.name}: no entry in index.md and no summary")
+            continue
+        new, found = _migrated(page, entries[page.name], pages, set(tags))
+        problems += found
+        if new is not None:
+            todo.append((page, new))
+    if problems:
+        raise IndexesError("\n".join(problems))
+    try:
+        for page, new in todo:
+            tmp = page.path.with_name(f".{page.path.name}.tmp")  # not *.md, so no page scan sees it
+            try:
+                with open(tmp, "w", encoding="utf-8", newline="") as f:
+                    f.write(new)
+                shutil.copymode(page.path, tmp)
+                replace(tmp, page.path)
+            finally:
+                tmp.unlink(missing_ok=True)
+    except OSError as e:
+        raise IndexesError(f"{e}\nthe wiki may be partly migrated; run it again: pages that already have a summary are left alone") from e
+    try:
+        generate(root, replace=replace)
+    except IndexesError as e:
+        raise IndexesError(f"{e}\nthe pages are migrated; run `hermes-wiki indexes --root {root}` to finish") from e
+    return report + [f"migrated {len(todo)} pages"]

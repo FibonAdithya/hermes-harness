@@ -70,8 +70,12 @@ def _add_worklist(sub) -> None:
 def _cmd_indexes(args, cfg) -> int:
     from . import indexes
 
+    root = Path(args.root).expanduser()
     try:
-        indexes.generate(Path(args.root).expanduser())
+        if args.migrate:
+            print("\n".join(indexes.migrate(root)))
+        else:
+            indexes.generate(root)
     except indexes.IndexesError as e:
         print(f"hermes-wiki: indexes: {e}", file=sys.stderr)
         return 1
@@ -81,6 +85,8 @@ def _cmd_indexes(args, cfg) -> int:
 def _add_indexes(sub) -> None:
     p = sub.add_parser("indexes", help="regenerate index.md and indexes/index-<tag>.md from page frontmatter")
     p.add_argument("--root", required=True, help="wiki checkout")
+    p.add_argument("--migrate", action="store_true",
+                   help="once: move the summaries in index.md into the pages' frontmatter, then generate")
     p.set_defaults(func=_cmd_indexes, needs_config=False)
 
 

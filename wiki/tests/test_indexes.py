@@ -212,3 +212,235 @@ def test_cli_indexes(tmp_path, capsys):
     (root / "TAGS.md").unlink()
     assert cli.main(["indexes", "--root", str(root)]) == 1
     assert capsys.readouterr().err.startswith("hermes-wiki: indexes: ")
+
+
+# --- migrate -----------------------------------------------------------------------------------
+
+FM = "---\ntype: topic\ntags: [cost]\n---\n"
+
+
+def set_index(root, entries):
+    """index.md with one `- [[name]] — text` line per item; a str item is a raw line."""
+    lines = [e if isinstance(e, str) else f"- [[{e[0]}]] — {e[1]}" for e in entries]
+    (root / "index.md").write_text("# Index\n\n" + "\n".join(lines) + "\n", encoding="utf-8")
+
+
+def names(root):
+    return [p.name for p in iter_pages(root) if not p.infra]
+
+
+def default_index(root, replace=None, drop=(), extra=()):
+    replace = replace or {}
+    set_index(root, [(n, replace.get(n, f"{n} page")) for n in names(root) if n not in drop] + list(extra))
+
+
+def migrate_root(tmp_path, pages=None, **kw):
+    """A wiki whose `delta` has frontmatter, with an index.md entry for every page."""
+    root = make(tmp_path, extra_pages={"delta": FM + "Delta body.\n", **(pages or {})}, **kw)
+    default_index(root)
+    return root
+
+
+def without_summary(text):
+    lines = text.splitlines(keepends=True)
+    keep = [l for l in lines if not l.startswith("summary: ")]
+    assert len(lines) - len(keep) == 1
+    return "".join(keep)
+
+
+def test_migrate_moves_summaries(tmp_path):
+    crlf = "---\r\ntype: topic\r\ntags: [cost]\r\n---\r\nBody\r\nline\r\n"
+    rule = "---\ntype: topic\ntags: [cost]\n---\nbody\n---\nnot frontmatter\n---\n"
+    bare = "---\ntype: topic\ntags: [cost]\n---"  # no body, no final newline
+    root = migrate_root(tmp_path, pages={"crlf": crlf, "rule": rule, "bare": bare})
+    default_index(root, replace={
+        "alpha": 'say "hi": a # b, see [[beta]] and [[beta|b]]',
+        "beta": "with an alias",
+        "gamma": "an en dash",
+        "crlf": "windows",
+        "rule": "has a rule in its body",
+        "bare": "ends at the dash line",
+    })
+    lines = (root / "index.md").read_text(encoding="utf-8").splitlines()
+    lines = [l.replace("[[beta]] — with", "[[beta|b]] - with").replace("[[gamma]] —", "[[gamma]] –") for l in lines]
+    (root / "index.md").write_text("\n".join(lines) + "\n", encoding="utf-8")
+    before = {n: (root / f"{n}.md").read_bytes() for n in names(root)}
+    private = {n: schema.is_private(p.meta, schema.load_tags(root)) for p in iter_pages(root) for n in [p.name]}
+
+    report = indexes.migrate(root)
+
+    assert report == ["migrated 8 pages"]
+    pages = {p.name: p for p in iter_pages(root)}
+    assert pages["alpha"].meta["summary"] == 'say "hi": a # b, see beta and b'
+    assert pages["beta"].meta["summary"] == "with an alias"
+    assert pages["gamma"].meta["summary"] == "an en dash"
+    assert pages["bare"].meta["summary"] == "ends at the dash line"
+    for n, old in before.items():
+        new = (root / f"{n}.md").read_bytes()
+        assert without_summary(new.decode("utf-8")).encode("utf-8") == old, n
+        assert schema.is_private(pages[n].meta, schema.load_tags(root)) == private[n], n
+    assert (root / "crlf.md").read_bytes().count(b"\r\n") == 7
+    assert indexes.enabled(root)
+    assert "[[alpha]] — say \"hi\": a # b, see beta and b\n" in (root / "indexes" / "index-hermes.md").read_text(encoding="utf-8")
+    with pytest.raises(indexes.IndexesError, match="already has generated subindexes"):
+        indexes.migrate(root)
+
+
+def _no_entry(root):
+    default_index(root, drop=("beta",))
+    return "beta"
+
+
+def _entry_without_page(root):
+    default_index(root, extra=["- [[ghost]] — x"])
+    return "ghost"
+
+
+def _second_entry(root):
+    default_index(root, extra=["- [[beta]] — again"])
+    return "beta"
+
+
+def _entry_without_text(root):
+    default_index(root, replace={"beta": ""})
+    return "beta"
+
+
+def _entry_with_empty_link(root):
+    default_index(root, replace={"beta": "[[]]"})
+    return "beta"
+
+
+def _other_list_line(root):
+    default_index(root, extra=["- a note, not an entry"])
+    return "a note, not an entry"
+
+
+def _no_frontmatter(root):
+    (root / "delta.md").write_text("Delta has none.\n", encoding="utf-8")
+    return "delta"
+
+
+def _bad_utf8(root):
+    (root / "beta.md").write_bytes(b"---\ntype: topic\ntags: [cost]\n---\n\xff\n")
+    return "beta"
+
+
+def _closing_dash_too_far(root):
+    (root / "beta.md").write_text("---\ntype: topic\ntags: [cost]\n" + "# c\n" * 36 + "---\nbody\n", encoding="utf-8")
+    return "beta"
+
+
+def _links_to_private(root):
+    default_index(root, replace={"beta": "see [[gamma|someone]]"})
+    return "beta"
+
+
+def _links_to_private_by_basename(root):
+    (root / "nights" / "p.md").write_text("---\ntype: person\ntags: [cost]\n---\nx\n", encoding="utf-8")
+    default_index(root, replace={"beta": "see [[p]]"})
+    return "beta"
+
+
+def _subindexes_exist(root):
+    indexes.generate(root)
+    return "subindexes"
+
+
+def _tags_missing(root):
+    (root / "TAGS.md").unlink()
+    return "TAGS.md"
+
+
+def _tags_empty(root):
+    (root / "TAGS.md").write_text("", encoding="utf-8")
+    return "TAGS.md"
+
+
+def _index_symlink(root):
+    (root / "index.md").rename(root.parent / "real-index.md")
+    (root / "index.md").symlink_to(root.parent / "real-index.md")
+    return "index.md is a symlink"
+
+
+def _index_missing(root):
+    (root / "index.md").unlink()
+    return "index.md"
+
+
+def _indexes_symlink(root):
+    (root.parent / "elsewhere").mkdir()
+    (root / "indexes").symlink_to(root.parent / "elsewhere")
+    return "indexes is a symlink"
+
+
+PROBLEMS = [_no_entry, _entry_without_page, _second_entry, _entry_without_text, _entry_with_empty_link,
+            _other_list_line, _no_frontmatter, _bad_utf8, _closing_dash_too_far, _links_to_private,
+            _links_to_private_by_basename, _subindexes_exist, _tags_missing, _tags_empty, _index_symlink,
+            _index_missing, _indexes_symlink]
+
+
+@pytest.mark.parametrize("problem", PROBLEMS)
+def test_migrate_aborts_and_writes_nothing(tmp_path, problem):
+    root = migrate_root(tmp_path)
+    named = problem(root)
+    before = snapshot(root.parent)
+    with pytest.raises(indexes.IndexesError) as e:
+        indexes.migrate(root)
+    assert named in str(e.value)
+    assert snapshot(root.parent) == before
+
+
+def test_migrate_reports_every_problem(tmp_path):
+    root = migrate_root(tmp_path)
+    default_index(root, drop=("beta",), extra=["- [[ghost]] — x"])
+    (root / "delta.md").write_text("none\n", encoding="utf-8")
+    with pytest.raises(indexes.IndexesError) as e:
+        indexes.migrate(root)
+    lines = str(e.value).splitlines()
+    assert len(lines) == 3
+    assert [n for n in ("beta", "ghost", "delta") if any(n in l for l in lines)] == ["beta", "ghost", "delta"]
+
+
+def test_migrate_leaves_existing_and_generated_pages(tmp_path):
+    own = '---\ntype: topic\ntags: [cost]\nsummary: "newer, mine"\n---\nx\n'
+    generated = "---\ntype: log\ntags: [cost]\n---\nrendered\n"
+    done = '---\ntype: log\ntags: [cost]\nsummary: "rendered"\n---\nrendered\n'
+    root = migrate_root(tmp_path, pages={"own": own, "repos": generated, "agent-todos": done})
+    default_index(root, drop=("own", "repos", "agent-todos"), extra=["- [[agent-todos]] — old text"])
+    before = {n: (root / f"{n}.md").read_bytes() for n in ("own", "repos", "agent-todos")}
+    assert indexes.migrate(root) == ["skipped repos: its renderer writes the summary", "migrated 5 pages"]
+    assert {n: (root / f"{n}.md").read_bytes() for n in before} == before
+
+
+def test_migrate_can_be_rerun_after_a_write_fails(tmp_path):
+    root = migrate_root(tmp_path)
+    clean = migrate_root(tmp_path / "clean")
+    indexes.migrate(clean)
+    calls = []
+
+    def flaky(src, dst):
+        calls.append(dst)
+        if len(calls) == 3:
+            raise OSError("disk full")
+        os.replace(src, dst)
+
+    with pytest.raises(indexes.IndexesError, match="disk full") as e:
+        indexes.migrate(root, replace=flaky)
+    assert "partly migrated" in str(e.value) and "run it again" in str(e.value)
+    assert not indexes.enabled(root)
+    assert not any(p.name.endswith(".tmp") for p in root.rglob("*"))
+    assert indexes.migrate(root) == ["migrated 3 pages"]
+    assert {n: (root / f"{n}.md").read_bytes() for n in names(root)} == \
+        {n: (clean / f"{n}.md").read_bytes() for n in names(clean)}
+
+
+def test_cli_indexes_migrate(tmp_path, capsys):
+    root = migrate_root(tmp_path)
+    assert cli.main(["indexes", "--root", str(root), "--migrate"]) == 0
+    assert capsys.readouterr().out == "migrated 5 pages\n"
+    assert cli.main(["indexes", "--root", str(root), "--migrate"]) == 1
+    assert "already has generated subindexes" in capsys.readouterr().err
+    before = snapshot(root)
+    assert cli.main(["indexes", "--root", str(root)]) == 0
+    assert snapshot(root) == before
