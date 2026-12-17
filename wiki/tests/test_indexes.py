@@ -4,7 +4,7 @@ from pathlib import Path
 import pytest
 
 from hermes_wiki import cli, indexes, schema
-from hermes_wiki.pages import iter_pages
+from hermes_wiki.pages import Page, iter_pages
 from wikifixture import build_wiki
 
 BANNER = "<!-- Generated from page frontmatter. Edits are lost; change the page's summary or tags instead. -->"
@@ -115,8 +115,17 @@ def test_plain():
 
 
 def test_build_ignores_infra_and_empty():
-    assert indexes.build([], {}) == {"index.md": indexes.build([], {})["index.md"]}
-    assert indexes.build([], {"cost": "x"}).keys() == {"index.md"}
+    front = "# Hermes Wiki — Index\n" + BANNER + "\n"
+    assert indexes.build([], {}) == {"index.md": front + "\n"}
+    assert indexes.build([], {"cost": "x"}) == {"index.md": front + "\n"}
+    meta = {"type": "topic", "tags": ["cost"]}
+    infra = Page("indexes/index-cost", Path("indexes/index-cost.md"), meta, "x\n", 1, True)
+    page = Page("ordinary", Path("ordinary.md"), meta, "x\n", 1, False)
+    out = indexes.build([infra, page], {"cost": "x"})
+    assert out["index.md"] == front + "\n- [[index-cost]] (1) — x\n"
+    assert set(out) == {"index.md", "indexes/index-cost.md"}
+    assert "[[indexes/index-cost]]" not in out["indexes/index-cost.md"]
+    assert "[[ordinary]]" in out["indexes/index-cost.md"]
 
 
 def test_enabled(tmp_path):
@@ -184,7 +193,7 @@ def test_generate_fails_without_writing(tmp_path, break_it):
     assert snapshot(root.parent) == before
 
 
-def test_generate_leaves_no_temp_file_on_write_error(tmp_path, monkeypatch):
+def test_generate_leaves_no_temp_file_on_write_error(tmp_path):
     root = make(tmp_path)
     before = snapshot(root)
 
