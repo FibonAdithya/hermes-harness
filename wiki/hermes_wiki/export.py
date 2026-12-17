@@ -2,16 +2,18 @@
 import os
 import re
 import shutil
+from dataclasses import replace
 from pathlib import Path
 
 from .indexes import build
-from .pages import iter_pages, resolve
+from .pages import iter_pages, links, resolve
 from .schema import INFRA_PAGES, is_private, load_tags, tag_descriptions
 
 _LINK = re.compile(r"\[\[([^\]|#]+)(?:[|#][^\]]*)?\]\]")
 _HEAD_FILE = ".source-head"
 # Written next to the head: bump it whenever the privacy filter changes, so an export made by
-# the old filter is rebuilt even when the wiki's HEAD has not moved.
+# the old filter is rebuilt even when the wiki's HEAD has not moved. Bump it as well when the
+# generated index output changes.
 FILTER_VERSION = "filter-v5"
 
 
@@ -21,6 +23,19 @@ def _strip_links(text: str, visible) -> str:
         return m.group(0) if visible(target) else target
 
     return _LINK.sub(repl, text)
+
+
+def _links_hidden(text, visible) -> bool:
+    return isinstance(text, str) and not all(visible(t) for t in links(text))
+
+
+def _without_hidden_summary(page, visible):
+    """The page, with its summary dropped when that summary links to a page the export hides:
+    the index would print the link's target or alias as text."""
+    meta = page.meta
+    if isinstance(meta, dict) and _links_hidden(meta.get("summary"), visible):
+        return replace(page, meta={k: v for k, v in meta.items() if k != "summary"})
+    return page
 
 
 def _plain_file(src: Path, name: str) -> Path | None:
@@ -84,7 +99,9 @@ def export_public(src: Path, dest: Path, head: str, now: float, keep_seconds: in
             (new / "CONVENTIONS.md").write_text(
                 _strip_links(conventions.read_text(encoding="utf-8", errors="replace"), visible),
                 encoding="utf-8")
-        for rel, text in build(exported, tag_descriptions(src)).items():
+        descriptions = {t: "" if _links_hidden(d, visible) else d for t, d in tag_descriptions(src).items()}
+        indexed = [_without_hidden_summary(p, visible) for p in exported]
+        for rel, text in build(indexed, descriptions).items():
             out = new / rel
             out.parent.mkdir(parents=True, exist_ok=True)
             out.write_text(text, encoding="utf-8")
