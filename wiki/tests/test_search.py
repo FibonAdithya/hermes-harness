@@ -192,3 +192,48 @@ def test_generated_indexes_are_skipped(tmp_path):  # Catches: Page.infra still u
     assert names(sr.search(root, "zorkword")) == ["indexes/foo"]
     with pytest.raises(sr.PageNotFound):
         sr.read(root, "indexes/index-cost")
+
+
+def _page(summary, body, extra=""):
+    head = f"---\ntype: topic\ntags: [ops]\nupdated: 2026-10-01\n{extra}"
+    if summary is not None:
+        head += f"summary: {summary}\n"
+    return head + f"---\n{body}\n"
+
+
+def _summary_root(tmp_path):
+    pages = {
+        "has-sum": _page("Quarterly zebrafish census", "plain body about cats"),
+        "no-sum": _page(None, "plain body about cats"),
+        "blank-sum": _page('"   "', "plain body about cats"),
+        # an unknown key makes the page private
+        "secret-sum": _page("hidden quokka summary", "body", extra="bogus: 1\n"),
+    }
+    return build_wiki(tmp_path, extra_pages=pages)
+
+
+def test_search_matches_summary(tmp_path):
+    root = _summary_root(tmp_path)
+    hit = sr.search(root, "zebrafish")
+    assert names(hit) == ["has-sum"]
+    assert hit[0]["summary"] == "Quarterly zebrafish census" and hit[0]["lines"] == []
+    # one word only in the summary, one only in the body
+    assert names(sr.search(root, "zebrafish cats")) == ["has-sum"]
+    assert names(sr.search(root, "ZEBRAFISH")) == ["has-sum"]
+    assert names(sr.search(root, "zebrafish nonexistentword")) == []
+    by = {r["page"]: r["summary"] for r in sr.search(root, "cats")}
+    assert by["no-sum"] is None and by["blank-sum"] is None
+    assert by["has-sum"] == "Quarterly zebrafish census"
+    assert names(sr.search(root, "census")) == ["has-sum"]
+
+
+def test_search_summary_counts_toward_ranking(tmp_path):
+    root = build_wiki(tmp_path, extra_pages={
+        "aaa": _page("x", "yak"), "zzz": _page("yak yak", "yak")})
+    assert names(sr.search(root, "yak")) == ["zzz", "aaa"]
+
+
+def test_search_private_summary_not_found_when_public(tmp_path):
+    root = _summary_root(tmp_path)
+    assert names(sr.search(root, "quokka")) == ["secret-sum"]
+    assert sr.search(root, "quokka", public_only=True) == []

@@ -34,7 +34,7 @@ def make_tools(cfg: WikiConfig, now=time.time, publisher=notes.publish) -> dict[
         updated_after: str | None = None,
         limit: int = 10,
     ) -> str:
-        """Search wiki pages by words in the body, optionally filtered by tags, type, repos or an updated-after date (YYYY-MM-DD). Returns JSON hits with page name, type, tags and matching lines."""
+        """Search wiki pages by words, each of which must appear in the page summary or body, optionally filtered by tags, type, repos or an updated-after date (YYYY-MM-DD). Returns JSON hits with page name, type, tags, summary and matching body lines."""
         warn = _warning()
         try:
             hits = search_mod.search(

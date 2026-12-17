@@ -24,6 +24,12 @@ def _updated(meta: dict | None) -> str:
     return v if isinstance(v, str) else ""
 
 
+def _summary(meta: dict | None) -> str | None:
+    """The page's summary, or None when it is missing, not a string or only whitespace."""
+    v = (meta or {}).get("summary")
+    return v if isinstance(v, str) and v.strip() else None
+
+
 def _check_date(name: str, v) -> None:
     """Raise ValueError unless `v` is empty or a real calendar date written as YYYY-MM-DD."""
     if v is None or v == "":
@@ -75,16 +81,18 @@ def search(
         if not _passes(page, list(tags), type, list(repos), updated_after):
             continue
         low = page.body.lower()
-        if not all(t in low for t in terms):
+        summary = _summary(page.meta)
+        low_summary = (summary or "").lower()
+        if not all(t in low or t in low_summary for t in terms):
             continue
-        count = sum(low.count(t) for t in terms)
+        count = sum(low.count(t) + low_summary.count(t) for t in terms)
         lines = [ln.strip() for ln in page.body.splitlines() if any(t in ln.lower() for t in terms)][:3]
-        hits.append((count, page, lines))
+        hits.append((count, page, lines, summary))
     hits.sort(key=lambda h: h[1].name)
     hits.sort(key=lambda h: _updated(h[1].meta), reverse=True)
     hits.sort(key=lambda h: -h[0])
     out = []
-    for _, page, lines in hits[: max(limit, 0)]:
+    for _, page, lines, summary in hits[: max(limit, 0)]:
         meta = page.meta or {}
         out.append(
             {
@@ -92,6 +100,7 @@ def search(
                 "type": meta.get("type"),
                 "tags": _as_list(meta.get("tags")),
                 "updated": meta.get("updated"),
+                "summary": summary,
                 "lines": lines,
             }
         )

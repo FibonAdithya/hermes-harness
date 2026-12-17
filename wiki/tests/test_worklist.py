@@ -103,13 +103,10 @@ def test_past_review(tmp_path):
     assert "today" not in [p["page"] for p in pr]
 
 
-def test_lint_finds_broken_link_and_missing_index_line(tmp_path):
+def test_lint_finds_broken_link(tmp_path):
     lint = run(tmp_path)["lint"]
-    assert len(lint) == 2
-    assert {x["page"] for x in lint} == {"beta", "big"}
-    by = {x["page"]: x["problem"] for x in lint}
-    assert "nonexistent" in by["beta"]
-    assert "index" in by["big"]
+    assert len(lint) == 1
+    assert lint[0]["page"] == "beta" and "nonexistent" in lint[0]["problem"]
 
 
 def test_lint_other_problems(tmp_path):
@@ -121,7 +118,7 @@ def test_lint_other_problems(tmp_path):
     problems = [(x["page"], x["problem"]) for x in worklist.build(root, TODAY)["lint"]]
     assert any(p == "badtag" and "zzz" in t for p, t in problems)
     assert any(p == "leak" and "password" in t for p, t in problems)
-    assert any(p == "index" and "ghost" in t for p, t in problems)
+    assert not [p for p, t in problems if p == "index" or "index" in t]
 
 
 def test_orphans(tmp_path):
@@ -306,3 +303,44 @@ def test_lint_key_rules_skip_infra_and_unfrontmattered_pages(tmp_path):
     problems = run(tmp_path)["lint"]
     assert not [x for x in problems if x["problem"].startswith(("missing type", "missing tags", "unknown"))
                 and x["page"] in {"index", "TAGS", "CONVENTIONS", "delta", "nofm"}]
+
+
+def _summary_wiki(tmp_path, generated):
+    def page(summary_line):
+        return f"---\ntype: topic\ntags: [ops]\n{summary_line}---\nbody\n"
+    pages = {
+        "none": page(""),
+        "empty": page('summary: ""\n'),
+        "blank": page('summary: "   "\n'),
+        "listed": page("summary: [a, b]\n"),
+        "at-max": page(f"summary: {'x' * 300}\n"),
+        "over-max": page(f"summary: {'x' * 301}\n"),
+        "linked": page("summary: see [[none]] for more\n"),
+        "fine": page("summary: A short summary.\n"),
+        "bare": "no frontmatter at all\n",
+    }
+    root = make(tmp_path)
+    for name, text in pages.items():
+        (root / f"{name}.md").write_text(text)
+    if generated:
+        (root / "indexes").mkdir()
+        (root / "indexes" / "index-ops.md").write_text(
+            "---\ntype: topic\ntags: [ops]\n---\n- [[none]]\n- [[linked]]\n")
+    return [(x["page"], x["problem"]) for x in worklist.build(root, TODAY)["lint"]
+            if x["page"] in pages or x["page"].startswith("indexes/")]
+
+
+def test_lint_summary_problems(tmp_path):
+    problems = _summary_wiki(tmp_path, generated=True)
+    assert sorted(problems) == sorted([
+        ("none", "missing summary"),
+        ("empty", "missing summary"),
+        ("blank", "missing summary"),
+        ("listed", "missing summary"),
+        ("over-max", "summary is 301 characters, over 300"),
+        ("linked", "summary contains a [[link]]"),
+    ])
+
+
+def test_no_summary_lint_before_the_migration(tmp_path):
+    assert _summary_wiki(tmp_path, generated=False) == []
