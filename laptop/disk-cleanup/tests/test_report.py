@@ -127,6 +127,30 @@ def test_upsert_adds_when_removed(cfg):
     assert [c for c in run.calls if c[0][2] == "add"]
 
 
+def test_upsert_show_failure_other_than_missing_raises(cfg):
+    put_state(cfg)
+    run = FakeRun({"/x/hermes-wiki todo show": cp("", 1, "gh: HTTP 502")})
+    with pytest.raises(RuntimeError, match="502"):
+        dc.upsert_todo(cfg, run, "T", ["d"])
+    assert not [c for c in run.calls if c[0][2] == "add"]
+
+
+def test_upsert_state_write_failure_names_id(cfg, monkeypatch):
+    def boom(self, *a, **k):
+        raise OSError("disk full")
+
+    monkeypatch.setattr(Path, "write_text", boom)
+    run = FakeRun({"/x/hermes-wiki todo add": cp("ffeedd\n")})
+    with pytest.raises(RuntimeError, match="ffeedd"):
+        dc.upsert_todo(cfg, run, "T", ["d"])
+
+
+def test_todo_title_uses_threshold():
+    title, _ = dc.todo_text(10 * 1024**3, [], "2026-12-19", threshold=50 * 1024**3)
+    assert "below 50.0G" in title and "30" not in title
+    assert len(title) <= 120
+
+
 def test_report_dry_run_calls_no_wiki(cfg):
     import dataclasses
 

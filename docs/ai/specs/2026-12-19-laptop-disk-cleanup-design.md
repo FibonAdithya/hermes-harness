@@ -45,7 +45,7 @@ next boot. Cron has no such catch-up, so we do not use it.
 |---|---|
 | Docker build cache unused for 3 days | `docker builder prune -f --filter until=72h` |
 | Untagged (dangling) Docker images | `docker image prune -f` |
-| Containers stopped for more than 14 days | `docker container prune -f --filter until=336h` |
+| Containers stopped (exited) for more than 14 days, judged by their finish time | `docker ps -a --filter status=exited`, `docker inspect` for `State.FinishedAt`, then `docker rm` of the old ones |
 | uv cache entries no longer used | `UV_LOCK_TIMEOUT=10 uv cache prune`; if the lock is held, skip and log it, and the next run tries again |
 | pytest temp folders older than 7 days | entries of `/tmp/pytest-of-$USER` |
 | Claude Code scratch folders untouched for 7 days | entries of `/tmp/claude-$UID/s` |
@@ -94,9 +94,11 @@ My call, open to change: hermes-harness, branch `feat/disk-cleanup`, under `lapt
 
 The units and the script are copied, not symlinked, by `laptop/disk-cleanup/install.sh`, as
 `wiki/install-laptop.sh` does. A symlink as for `chaind.service` would point into a checkout whose
-branch changes or a worktree that is deleted after merge. The service sets
-`SSH_AUTH_SOCK=%t/keyring/ssh` as `hermes-wiki-repos.service` does, because `hermes-wiki todo`
-pulls the wiki over ssh, and it calls `hermes-wiki`, `uv` and `docker` by absolute path, because
+branch changes or a worktree that is deleted after merge. `hermes-wiki todo`
+writes through `gh api` (`wiki/hermes_wiki/todotree.py`), and `gh` takes its token from the
+desktop keyring over the user D-Bus session, so the job depends on the keyring being unlocked and
+needs no ssh agent. The service sets `PYTHONUNBUFFERED=1` so the log reaches the journal as it
+happens, and it calls `hermes-wiki`, `uv` and `docker` by absolute path, because
 the user manager's `PATH` does not include `~/.local/bin`.
 
 ## Left to the builder

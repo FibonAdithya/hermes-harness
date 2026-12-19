@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import dataclasses
+import datetime
 import json
 import os
 import shutil
@@ -68,6 +69,10 @@ def gib(n: int) -> str:
     return f"{n / 1024**3:.1f}G"
 
 
+def _err(r: subprocess.CompletedProcess) -> str:
+    return (r.stderr or "").strip() or f"exit {r.returncode}"
+
+
 def log_line(r: StepResult) -> str:
     return f"step={r.name} status={r.status} freed={gib(r.freed)} note={r.note}"
 
@@ -87,12 +92,26 @@ def run_step(
     return StepResult(name, status, max(0, after - before), note or "")
 
 
+def _dev(path) -> int:
+    return os.lstat(path).st_dev
+
+
 def newest_mtime(path: Path) -> float:
-    """Largest lstat mtime of `path` and everything below it; symlinks are never followed."""
+    """Largest lstat mtime of `path` and everything below it; symlinks are never followed.
+
+    Returns inf if a directory below `path` is on another device, so the entry is never stale.
+    """
     newest = path.lstat().st_mtime
     if path.is_symlink():
         return newest  # os.walk would list the target's entries
+    dev = _dev(path)
     for dirpath, dirnames, filenames in os.walk(path, followlinks=False):
+        for d in dirnames:
+            try:
+                if _dev(os.path.join(dirpath, d)) != dev:
+                    return float("inf")
+            except OSError:
+                continue
         for name in dirnames + filenames:
             try:
                 newest = max(newest, os.lstat(os.path.join(dirpath, name)).st_mtime)
@@ -130,6 +149,8 @@ def clean_stale(root: Path, now: float, days: int, dry_run: bool) -> str:
     for p in stale:
         try:
             remove_entry(p)
+        except FileNotFoundError:
+            continue  # vanished meanwhile: the goal is met
         except OSError as e:
             failed.append(f"{p.name} ({e})")
     if failed:
@@ -167,9 +188,66 @@ def docker_step(cfg: Config, run: Runner, args: list[str]) -> str:
         return "would run: docker " + " ".join(args)
     r = run([cfg.docker, *args], capture_output=True, text=True, timeout=1800)
     if r.returncode != 0:
-        raise RuntimeError(r.stderr)
+        raise RuntimeError(_err(r))
     lines = r.stdout.strip().splitlines()
     return lines[-1] if lines else ""
+
+
+def parse_finished(s: str) -> datetime.datetime | None:
+    """Parse Docker's State.FinishedAt; None if unparseable or Docker's zero time."""
+    s = s.strip()
+    if "." in s:
+        head, _, tail = s.partition(".")
+        i = 0
+        while i < len(tail) and tail[i].isdigit():
+            i += 1
+        s = head + tail[i:]
+    if s.endswith("Z"):
+        s = s[:-1] + "+00:00"
+    try:
+        d = datetime.datetime.fromisoformat(s)
+    except ValueError:
+        return None
+    if d.year == 1:
+        return None
+    if d.tzinfo is None:
+        d = d.replace(tzinfo=datetime.timezone.utc)
+    return d
+
+
+def docker_old_containers(cfg: Config, run: Runner, now: float) -> str:
+    if not docker_up(cfg, run):
+        raise Skip("docker not running")
+    r = run(
+        [cfg.docker, "ps", "-a", "--filter", "status=exited", "--format", "{{.ID}}"],
+        capture_output=True, text=True, timeout=60,
+    )
+    if r.returncode != 0:
+        raise RuntimeError(_err(r))
+    ids = r.stdout.split()
+    if not ids:
+        return "removed 0"
+    r = run(
+        [cfg.docker, "inspect", "--format", "{{.Id}} {{.State.FinishedAt}}", *ids],
+        capture_output=True, text=True, timeout=60,
+    )
+    if r.returncode != 0:
+        raise RuntimeError(_err(r))
+    cutoff = now - 14 * 86400
+    old = []
+    for line in r.stdout.splitlines():
+        cid, _, finished = line.strip().partition(" ")
+        d = parse_finished(finished)
+        if cid and d is not None and d.timestamp() < cutoff:
+            old.append(cid)
+    if not old:
+        return "removed 0"
+    if cfg.dry_run:
+        return f"would remove {len(old)}: " + ", ".join(c[:12] for c in old)
+    r = run([cfg.docker, "rm", *old], capture_output=True, text=True, timeout=1800)
+    if r.returncode != 0:
+        raise RuntimeError(_err(r))
+    return f"removed {len(old)}"
 
 
 def uv_prune(cfg: Config, run: Runner) -> str:
@@ -181,9 +259,9 @@ def uv_prune(cfg: Config, run: Runner) -> str:
         capture_output=True, text=True, timeout=1800, env=env,
     )
     if r.returncode != 0:
-        if "lock" in r.stderr.lower():
+        if "waiting for lock" in r.stderr.lower():
             raise Skip("uv cache locked by a running uv process")
-        raise RuntimeError(r.stderr)
+        raise RuntimeError(_err(r))
     lines = r.stdout.strip().splitlines()
     return lines[-1] if lines else ""
 
@@ -196,7 +274,7 @@ TIER1.extend(
     [
         _docker_entry("docker-build-cache", ["builder", "prune", "-f", "--filter", "until=72h"]),
         _docker_entry("docker-dangling-images", ["image", "prune", "-f"]),
-        _docker_entry("docker-stopped-containers", ["container", "prune", "-f", "--filter", "until=336h"]),
+        ("docker-stopped-containers", lambda cfg, run, now: docker_old_containers(cfg, run, now)),
         ("uv-cache", lambda cfg, run, now: uv_prune(cfg, run)),
     ]
 )
@@ -232,7 +310,7 @@ def docker_items(cfg: Config, run: Runner) -> list[Item]:
         capture_output=True, text=True, timeout=120,
     )
     if r.returncode != 0:
-        raise RuntimeError(r.stderr)
+        raise RuntimeError(_err(r))
     data = json.loads(r.stdout)
     items = []
     for img in data.get("Images") or []:
@@ -309,9 +387,14 @@ def data_dirs(root: Path, min_size: int = 1024**3) -> list[Item]:
 
 
 def todo_text(
-    free: int, items: list[Item], today: str, errors: list[str] | None = None
+    free: int,
+    items: list[Item],
+    today: str,
+    errors: list[str] | None = None,
+    *,
+    threshold: int = 30 * 1024**3,
 ) -> tuple[str, list[str]]:
-    title = f"Laptop disk: {gib(free)} free on /, below 30G. Decide what to delete"
+    title = f"Laptop disk: {gib(free)} free on /, below {gib(threshold)}. Decide what to delete"
     details = [
         f"From disk-cleanup.timer on {today}. It already removed caches; "
         "these are the largest things it may not delete."
@@ -334,6 +417,8 @@ def upsert_todo(cfg: Config, run: Runner, title: str, details: list[str]) -> str
         if todo_id:
             r = _wiki(cfg, run, "show", "--json", todo_id)
             alive = False
+            if r.returncode != 0 and "no item with id" not in (r.stderr or ""):
+                raise RuntimeError(f"hermes-wiki todo show failed: {_err(r)}")
             if r.returncode == 0:
                 try:
                     alive = json.loads(r.stdout).get("status") in ("open", "suggested")
@@ -345,19 +430,22 @@ def upsert_todo(cfg: Config, run: Runner, title: str, details: list[str]) -> str
                     args += ["--add-detail", d]
                 e = _wiki(cfg, run, *args)
                 if e.returncode != 0:
-                    raise RuntimeError(e.stderr)
+                    raise RuntimeError(_err(e))
                 return f"updated {todo_id}"
     args = ["add", title, "--project", "hermes-harness"]
     for d in details:
         args += ["--detail", d]
     a = _wiki(cfg, run, *args)
     if a.returncode != 0:
-        raise RuntimeError(a.stderr)
+        raise RuntimeError(_err(a))
     lines = [ln.strip() for ln in a.stdout.splitlines() if ln.strip()]
     if not lines:
         raise RuntimeError("hermes-wiki todo add printed no id")
-    cfg.state_dir.mkdir(parents=True, exist_ok=True)
-    state.write_text(lines[-1] + "\n")
+    try:
+        cfg.state_dir.mkdir(parents=True, exist_ok=True)
+        state.write_text(lines[-1] + "\n")
+    except OSError as e:
+        raise RuntimeError(f"added todo {lines[-1]} but could not save its id: {e}") from e
     return f"added {lines[-1]}"
 
 
@@ -376,7 +464,9 @@ def report_and_todo(cfg: Config, run: Runner, free: int) -> str:
         except Exception as e:  # noqa: BLE001 - one failing source must not hide the others
             failed.append(name)
             errors.append(f"{name} listing failed: {e!r}"[:200])
-    title, details = todo_text(free, items, time.strftime("%Y-%m-%d"), errors)
+    title, details = todo_text(
+        free, items, time.strftime("%Y-%m-%d"), errors, threshold=cfg.threshold
+    )
     if cfg.dry_run:
         print(title)
         for d in details:
@@ -396,25 +486,28 @@ def main(
 ) -> int:
     ap = argparse.ArgumentParser(description="Daily laptop disk cleanup")
     ap.add_argument("--dry-run", action="store_true")
+    ap.add_argument("--threshold-gib", type=int, help="report when free space is below this many GiB")
     args = ap.parse_args(argv)
     if cfg is None:
         cfg = Config.from_env(args.dry_run)
     elif args.dry_run:
         cfg = dataclasses.replace(cfg, dry_run=True)
+    if args.threshold_gib is not None:
+        cfg = dataclasses.replace(cfg, threshold=args.threshold_gib * 1024**3)
 
     free_before = free_bytes()
     failed = False
     for name, step in TIER1:
         r = run_step(name, lambda step=step: step(cfg, run, now()), free_bytes)
-        print(log_line(r))
+        print(log_line(r), flush=True)
         failed |= r.status == "failed"
     free_after = free_bytes()
-    print(f"free_before={gib(free_before)} free_after={gib(free_after)}")
+    print(f"free_before={gib(free_before)} free_after={gib(free_after)}", flush=True)
     if free_after < cfg.threshold:
         r = run_step(
             "report", lambda: report_and_todo(cfg, run, free_after), free_bytes
         )
-        print(log_line(r))
+        print(log_line(r), flush=True)
         failed |= r.status == "failed"
     return 1 if failed else 0
 

@@ -171,3 +171,31 @@ def test_remove_entry_file_and_symlink(tmp_path):
     remove_entry(link)
     assert not link.is_symlink()
     assert (target / "x").exists()
+
+
+def test_entry_with_other_device_is_never_stale(tmp_path, monkeypatch):
+    root = tmp_path / "root"
+    (root / "a" / "m").mkdir(parents=True)
+    (root / "a" / "m" / "f").write_text("x")
+    age(root / "a" / "m" / "f", 30)
+    age(root / "a" / "m", 30)
+    age(root / "a", 30)
+    real = disk_cleanup._dev
+    monkeypatch.setattr(
+        disk_cleanup, "_dev", lambda p: real(p) + 1 if Path(p).name == "m" else real(p)
+    )
+    assert stale_entries(root, NOW, 7) == []
+    assert clean_stale(root, NOW, 7, False) == "removed 0"
+    assert (root / "a" / "m" / "f").exists()
+
+
+def test_vanished_entry_is_not_a_failure(tmp_path, monkeypatch):
+    root = tmp_path / "root"
+    (root / "a").mkdir(parents=True)
+    age(root / "a", 30)
+
+    def gone(p):
+        raise FileNotFoundError(p)
+
+    monkeypatch.setattr(disk_cleanup, "remove_entry", gone)
+    assert clean_stale(root, NOW, 7, False) == "removed 1"

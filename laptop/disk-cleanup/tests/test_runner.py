@@ -71,3 +71,31 @@ def test_log_line():
         log_line(StepResult("uv", "ok", 3 * 1024**3, "pruned"))
         == "step=uv status=ok freed=3.0G note=pruned"
     )
+
+
+def test_dry_run_reaches_main_and_deletes_nothing(cfg):
+    import os
+
+    old = cfg.tmp / "claude-1000" / "s" / "old"
+    (old / "sub").mkdir(parents=True)
+    (old / "sub" / "f").write_text("x")
+    t = 1_000_000_000.0
+    for p in (old / "sub" / "f", old / "sub", old):
+        os.utime(p, (t, t))
+    run = FakeRun({})
+    main(["--dry-run"], cfg=cfg, run=run, free_bytes=lambda: 10**15)
+    assert old.exists()
+    for argv, _ in run.calls:
+        assert "prune" not in argv and "rm" not in argv
+
+
+def test_from_env_dry_run():
+    assert disk_cleanup.Config.from_env(True).dry_run is True
+
+
+def test_threshold_gib_flag(cfg, monkeypatch):
+    called = []
+    monkeypatch.setattr(disk_cleanup, "TIER1", [])
+    monkeypatch.setattr(disk_cleanup, "report_and_todo", lambda c, r, f: called.append(c.threshold) or "ok")
+    main(["--threshold-gib", "5000"], cfg=cfg, run=FakeRun({}), free_bytes=lambda: 100 * 1024**3)
+    assert called == [5000 * 1024**3]

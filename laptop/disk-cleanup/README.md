@@ -8,7 +8,7 @@ The design is in `docs/ai/specs/2026-12-19-laptop-disk-cleanup-design.md`.
 
 Tier 1 is deleted every run:
 
-- Docker build cache unused for 3 days, dangling images, containers stopped for more than 14 days.
+- Docker build cache unused for 3 days, dangling images, containers stopped (exited) for more than 14 days, judged by their finish time.
   If `docker` is missing or the daemon is not running, these steps are skipped.
 - uv cache entries no longer used (`UV_LOCK_TIMEOUT=10 uv cache prune`, never `--force`).
 - pytest temp folders in `/tmp/pytest-of-$USER` and Claude Code scratch folders in
@@ -27,7 +27,8 @@ the next run edits that item while it is open instead of adding another. If the 
 or removed it, the next run adds a new one. Delete the file to force a new item.
 
 The run exits non-zero if any step failed, so `systemctl --user status disk-cleanup.service`
-shows it. A uv lock skip or a stopped Docker daemon is a skip, not a failure.
+shows it. A catch-up run at login can start before the keyring is unlocked, so that day's report
+fails (`gh` has no token) and the next day retries. A uv lock skip or a stopped Docker daemon is a skip, not a failure.
 
 ## Install
 
@@ -55,6 +56,9 @@ laptop was off):
 systemctl --user enable --now disk-cleanup.timer
 ```
 
+To test the report, lower or raise the threshold for one run, for example
+`--threshold-gib 5000` reports whatever the free space is.
+
 Run it once by hand with `systemctl --user start disk-cleanup.service`.
 
 ## Logs
@@ -77,7 +81,7 @@ Tests never run a real command or touch a real path. CI runs them on Python 3.10
 
 ```
 systemctl --user disable --now disk-cleanup.timer
-rm ~/.config/systemd/user/disk-cleanup.service ~/.config/systemd/user/disk-cleanup.timer
-rm -r ~/.local/lib/disk-cleanup ~/.local/state/disk-cleanup
+rm -f ~/.config/systemd/user/disk-cleanup.service ~/.config/systemd/user/disk-cleanup.timer
+rm -rf ~/.local/lib/disk-cleanup ~/.local/state/disk-cleanup
 systemctl --user daemon-reload
 ```

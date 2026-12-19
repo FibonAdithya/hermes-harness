@@ -3,8 +3,10 @@ Description=Delete regenerable data (Docker, uv, scratch folders) and report lar
 
 [Service]
 Type=oneshot
-# hermes-wiki todo pulls the wiki over ssh and needs the agent; set it here, not from the manager environment
-Environment=SSH_AUTH_SOCK=%t/keyring/ssh
+# hermes-wiki todo writes through `gh api` (wiki/hermes_wiki/todotree.py:23); gh reads its token from the
+# desktop keyring over the user D-Bus session. No todo path runs git over ssh, so no SSH_AUTH_SOCK here.
+# Log lines go to the journal as they happen.
+Environment=PYTHONUNBUFFERED=1
 ExecStart=/usr/bin/python3 %h/.local/lib/disk-cleanup/disk_cleanup.py
 Nice=19
 IOSchedulingClass=idle
