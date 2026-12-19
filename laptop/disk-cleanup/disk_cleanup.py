@@ -86,8 +86,70 @@ def run_step(
     return StepResult(name, status, max(0, after - before), note or "")
 
 
-# Filled in by Tasks 2 and 3.
-TIER1: list[tuple[str, Callable[[Config, Runner, float], str]]] = []
+def newest_mtime(path: Path) -> float:
+    """Largest lstat mtime of `path` and everything below it; symlinks are never followed."""
+    newest = path.lstat().st_mtime
+    for dirpath, dirnames, filenames in os.walk(path, followlinks=False):
+        for name in dirnames + filenames:
+            try:
+                newest = max(newest, os.lstat(os.path.join(dirpath, name)).st_mtime)
+            except OSError:
+                continue  # vanished or unreadable during the walk
+    return newest
+
+
+def stale_entries(root: Path, now: float, days: int) -> list[Path]:
+    cutoff = now - days * 86400
+    stale = []
+    for child in sorted(root.iterdir(), key=lambda p: p.name):
+        try:
+            if newest_mtime(child) < cutoff:
+                stale.append(child)
+        except OSError:
+            continue
+    return stale
+
+
+def remove_entry(p: Path) -> None:
+    if p.is_symlink() or not p.is_dir():
+        p.unlink()
+    else:
+        shutil.rmtree(p)
+
+
+def clean_stale(root: Path, now: float, days: int, dry_run: bool) -> str:
+    if not root.is_dir():
+        raise Skip(f"{root} does not exist")
+    stale = stale_entries(root, now, days)
+    if dry_run:
+        return f"would remove {len(stale)}: " + ", ".join(p.name for p in stale)
+    failed = []
+    for p in stale:
+        try:
+            remove_entry(p)
+        except OSError as e:
+            failed.append(f"{p.name} ({e})")
+    if failed:
+        raise RuntimeError("could not remove: " + ", ".join(failed))
+    return f"removed {len(stale)}"
+
+
+TIER1: list[tuple[str, Callable[[Config, Runner, float], str]]] = [
+    (
+        "claude-scratch",
+        lambda cfg, run, now: clean_stale(
+            cfg.tmp / f"claude-{cfg.uid}" / "s", now, cfg.stale_days, cfg.dry_run
+        ),
+    ),
+    (
+        "pytest-tmp",
+        lambda cfg, run, now: clean_stale(
+            cfg.tmp / f"pytest-of-{cfg.user}", now, cfg.stale_days, cfg.dry_run
+        ),
+    ),
+]
+
+# Task 3 appends the Docker and uv steps.
 
 
 def report_and_todo(cfg: Config, run: Runner, free: int) -> str:
