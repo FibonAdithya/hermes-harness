@@ -99,3 +99,18 @@ def test_threshold_gib_flag(cfg, monkeypatch):
     monkeypatch.setattr(disk_cleanup, "report_and_todo", lambda c, r, f: called.append(c.threshold) or "ok")
     main(["--threshold-gib", "5000"], cfg=cfg, run=FakeRun({}), free_bytes=lambda: 100 * 1024**3)
     assert called == [5000 * 1024**3]
+
+
+def test_main_passes_dry_run_to_from_env(monkeypatch):
+    seen = []
+
+    def fake(dry_run):
+        seen.append(dry_run)
+        raise SystemExit(0)
+
+    monkeypatch.setattr(disk_cleanup.Config, "from_env", staticmethod(fake))
+    try:
+        main(["--dry-run"], run=FakeRun({}), free_bytes=lambda: 10**15)
+    except SystemExit:
+        pass
+    assert seen == [True]
