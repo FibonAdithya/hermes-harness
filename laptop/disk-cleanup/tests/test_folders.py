@@ -3,7 +3,8 @@ from pathlib import Path
 
 import pytest
 
-from disk_cleanup import Skip, clean_stale, stale_entries
+import disk_cleanup
+from disk_cleanup import Skip, clean_stale, remove_entry, stale_entries
 
 NOW = 1_800_000_000.0
 DAY = 86400
@@ -98,3 +99,75 @@ def test_clean_removes_only_stale(tmp_path):
     assert clean_stale(root, NOW, 7, dry_run=False) == "removed 1"
     assert not (root / "old").exists()
     assert (root / "new").exists()
+
+
+def test_dir_symlink_inside_stale_folder_not_followed(tmp_path):
+    root = tmp_path / "root"
+    old = root / "old"
+    old.mkdir(parents=True)
+    outside = tmp_path / "outside_dir"
+    outside.mkdir()
+    target = outside / "f"
+    target.write_text("keep")
+    link = old / "dirlink"
+    link.symlink_to(outside, target_is_directory=True)
+    age(target, 0)
+    age(outside, 0)
+    age(link, 30)
+    age(old, 30)
+    assert stale_entries(root, NOW, 7) == [old]
+    clean_stale(root, NOW, 7, dry_run=False)
+    assert not old.exists()
+    assert target.read_text() == "keep"
+
+
+def test_top_level_symlink_to_fresh_dir_is_stale_and_target_survives(tmp_path):
+    root = tmp_path / "root"
+    root.mkdir()
+    outside = tmp_path / "fresh"
+    outside.mkdir()
+    target = outside / "f"
+    target.write_text("keep")
+    link = root / "link"
+    link.symlink_to(outside, target_is_directory=True)
+    age(target, 0)
+    age(outside, 0)
+    age(link, 30)
+    assert stale_entries(root, NOW, 7) == [link]
+    assert clean_stale(root, NOW, 7, dry_run=False) == "removed 1"
+    assert not link.is_symlink()
+    assert target.read_text() == "keep"
+
+
+def test_failed_removal_removes_the_rest_and_raises(tmp_path, monkeypatch):
+    root = tmp_path / "root"
+    for n in ("a_bad", "b_good"):
+        (root / n).mkdir(parents=True)
+        age(root / n, 30)
+    real = disk_cleanup.remove_entry
+
+    def fake(p):
+        if p.name == "a_bad":
+            raise OSError("denied")
+        real(p)
+
+    monkeypatch.setattr(disk_cleanup, "remove_entry", fake)
+    with pytest.raises(RuntimeError, match="a_bad"):
+        clean_stale(root, NOW, 7, dry_run=False)
+    assert (root / "a_bad").exists()
+    assert not (root / "b_good").exists()
+
+
+def test_remove_entry_file_and_symlink(tmp_path):
+    f = tmp_path / "f"
+    f.write_text("x")
+    remove_entry(f)
+    assert not f.exists()
+    target = tmp_path / "t"
+    target.mkdir()
+    (target / "x").write_text("keep")
+    link = tmp_path / "l"
+    link.symlink_to(target, target_is_directory=True)
+    remove_entry(link)
+    assert not link.is_symlink()
+    assert (target / "x").exists()

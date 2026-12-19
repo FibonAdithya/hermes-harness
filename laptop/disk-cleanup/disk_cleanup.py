@@ -89,6 +89,8 @@ def run_step(
 def newest_mtime(path: Path) -> float:
     """Largest lstat mtime of `path` and everything below it; symlinks are never followed."""
     newest = path.lstat().st_mtime
+    if path.is_symlink():
+        return newest  # os.walk would list the target's entries
     for dirpath, dirnames, filenames in os.walk(path, followlinks=False):
         for name in dirnames + filenames:
             try:
