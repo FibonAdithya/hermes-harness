@@ -135,3 +135,26 @@ def test_report_dry_run_calls_no_wiki(cfg):
     run = FakeRun({"/x/docker info": cp("", 1)})
     assert dc.report_and_todo(c, run, 10 * 1024**3) == "would add or update todo"
     assert not any("todo" in a for argv, _ in run.calls for a in argv)
+
+
+def test_report_survives_failing_docker_listing(cfg):
+    t = cfg.home / "proj/target"
+    t.mkdir(parents=True)
+    (t / "CACHEDIR.TAG").write_text("x")
+    run = FakeRun(
+        {
+            "/x/docker info": cp("", 0),
+            "/x/docker system df": cp("", 1, "boom"),
+            "/x/hermes-wiki todo add": cp("abc123\n"),
+        }
+    )
+    out = dc.report_and_todo(cfg, run, 10 * 1024**3)
+    assert out.startswith("added abc123")
+    assert "docker" in out
+    add = [a for a, _ in run.calls if a[:3] == ["/x/hermes-wiki", "todo", "add"]]
+    assert len(add) == 1
+    details = [add[0][i + 1] for i, a in enumerate(add[0]) if a == "--detail"]
+    assert any(str(t) in d for d in details)
+    assert any(d.startswith("docker listing failed:") for d in details)
+    assert len(details) <= 15 and all(len(d) <= 300 for d in details)
+    assert details[-1].startswith("Logs:")

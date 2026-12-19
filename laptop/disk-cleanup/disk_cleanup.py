@@ -308,7 +308,9 @@ def data_dirs(root: Path, min_size: int = 1024**3) -> list[Item]:
     return items
 
 
-def todo_text(free: int, items: list[Item], today: str) -> tuple[str, list[str]]:
+def todo_text(
+    free: int, items: list[Item], today: str, errors: list[str] | None = None
+) -> tuple[str, list[str]]:
     title = f"Laptop disk: {gib(free)} free on /, below 30G. Decide what to delete"
     details = [
         f"From disk-cleanup.timer on {today}. It already removed caches; "
@@ -316,6 +318,7 @@ def todo_text(free: int, items: list[Item], today: str) -> tuple[str, list[str]]
     ]
     for it in sorted(items, key=lambda i: i.size, reverse=True)[:10]:
         details.append(f"{gib(it.size)}  {it.label}: {it.hint}")
+    details.extend(errors or [])
     details.append("Logs: journalctl --user -u disk-cleanup.service")
     return title[:120], [d[:300] for d in details]
 
@@ -359,14 +362,28 @@ def upsert_todo(cfg: Config, run: Runner, title: str, details: list[str]) -> str
 
 
 def report_and_todo(cfg: Config, run: Runner, free: int) -> str:
-    items = docker_items(cfg, run) + cargo_targets(cfg.home) + data_dirs(cfg.home / "TIG")
-    title, details = todo_text(free, items, time.strftime("%Y-%m-%d"))
+    items: list[Item] = []
+    errors: list[str] = []
+    failed: list[str] = []
+    sources = [
+        ("docker", lambda: docker_items(cfg, run)),
+        ("cargo", lambda: cargo_targets(cfg.home)),
+        ("data", lambda: data_dirs(cfg.home / "TIG")),
+    ]
+    for name, fn in sources:
+        try:
+            items += fn()
+        except Exception as e:  # noqa: BLE001 - one failing source must not hide the others
+            failed.append(name)
+            errors.append(f"{name} listing failed: {e!r}"[:200])
+    title, details = todo_text(free, items, time.strftime("%Y-%m-%d"), errors)
     if cfg.dry_run:
         print(title)
         for d in details:
             print(d)
         return "would add or update todo"
-    return upsert_todo(cfg, run, title, details)
+    note = upsert_todo(cfg, run, title, details)
+    return note + (f" (failed sources: {', '.join(failed)})" if failed else "")
 
 
 def main(
