@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import dataclasses
+import json
 import os
 import shutil
 import subprocess
@@ -201,8 +202,171 @@ TIER1.extend(
 )
 
 
+@dataclass
+class Item:
+    label: str
+    size: int
+    hint: str
+
+
+_UNITS = {"B": 1, "kB": 10**3, "MB": 10**6, "GB": 10**9, "TB": 10**12}
+
+
+def parse_docker_size(s: str) -> int:
+    """Docker prints decimal units: B, kB, MB, GB, TB. Anything else (e.g. N/A) is 0."""
+    s = s.strip()
+    for unit in sorted(_UNITS, key=len, reverse=True):
+        if s.endswith(unit):
+            try:
+                return int(float(s[: -len(unit)]) * _UNITS[unit])
+            except ValueError:
+                return 0
+    return 0
+
+
+def docker_items(cfg: Config, run: Runner) -> list[Item]:
+    if not docker_up(cfg, run):
+        return []
+    r = run(
+        [cfg.docker, "system", "df", "-v", "--format", "{{json .}}"],
+        capture_output=True, text=True, timeout=120,
+    )
+    if r.returncode != 0:
+        raise RuntimeError(r.stderr)
+    data = json.loads(r.stdout)
+    items = []
+    for img in data.get("Images") or []:
+        if img.get("Tag") == "<none>":
+            continue
+        label = f"{img['Repository']}:{img['Tag']}"
+        n = img.get("Containers", "0")
+        items.append(
+            Item(label, parse_docker_size(img.get("Size", "")),
+                 f"docker rmi {label} (used by {n} container{'' if n == '1' else 's'})")
+        )
+    for vol in data.get("Volumes") or []:
+        if vol.get("Links") != "0":
+            continue
+        items.append(
+            Item(f"volume {vol['Name']}", parse_docker_size(vol.get("Size", "")),
+                 f"docker volume rm {vol['Name']}")
+        )
+    return items
+
+
+def dir_size(p: Path) -> int:
+    total = 0
+    for dirpath, dirnames, filenames in os.walk(p, followlinks=False):
+        for name in dirnames + filenames:
+            try:
+                total += os.lstat(os.path.join(dirpath, name)).st_blocks * 512
+            except OSError:
+                continue
+    return total
+
+
+def _walk_same_device(root: Path, skip: set[str]):
+    """os.walk below `root` that prunes `skip` names and other filesystems; the caller may prune more."""
+    try:
+        dev = root.stat().st_dev
+    except OSError:
+        return
+    for dirpath, dirnames, filenames in os.walk(root, followlinks=False):
+        keep = []
+        for d in dirnames:
+            if d in skip:
+                continue
+            try:
+                if os.lstat(os.path.join(dirpath, d)).st_dev != dev:
+                    continue
+            except OSError:
+                continue
+            keep.append(d)
+        dirnames[:] = keep
+        yield dirpath, dirnames, filenames
+
+
+def cargo_targets(home: Path) -> list[Item]:
+    items = []
+    for dirpath, dirnames, _ in _walk_same_device(home, {".git", "node_modules"}):
+        if "target" in dirnames and (Path(dirpath) / "target" / "CACHEDIR.TAG").is_file():
+            t = Path(dirpath) / "target"
+            items.append(Item(str(t), dir_size(t), f"cargo clean in {dirpath}"))
+            dirnames.remove("target")
+    return items
+
+
+def data_dirs(root: Path, min_size: int = 1024**3) -> list[Item]:
+    items = []
+    for dirpath, dirnames, _ in _walk_same_device(root, {".git", ".venv", "node_modules"}):
+        for d in [d for d in dirnames if d in ("runs", "data")]:
+            dirnames.remove(d)
+            path = Path(dirpath) / d
+            size = dir_size(path)
+            if size >= min_size:
+                items.append(Item(str(path), size, "check before deleting: may hold results"))
+    return items
+
+
+def todo_text(free: int, items: list[Item], today: str) -> tuple[str, list[str]]:
+    title = f"Laptop disk: {gib(free)} free on /, below 30G. Decide what to delete"
+    details = [
+        f"From disk-cleanup.timer on {today}. It already removed caches; "
+        "these are the largest things it may not delete."
+    ]
+    for it in sorted(items, key=lambda i: i.size, reverse=True)[:10]:
+        details.append(f"{gib(it.size)}  {it.label}: {it.hint}")
+    details.append("Logs: journalctl --user -u disk-cleanup.service")
+    return title[:120], [d[:300] for d in details]
+
+
+def _wiki(cfg: Config, run: Runner, *args: str) -> subprocess.CompletedProcess:
+    return run([cfg.hermes_wiki, "todo", *args], capture_output=True, text=True, timeout=120)
+
+
+def upsert_todo(cfg: Config, run: Runner, title: str, details: list[str]) -> str:
+    state = cfg.state_dir / "todo-id"
+    if state.exists():
+        todo_id = state.read_text().strip()
+        if todo_id:
+            r = _wiki(cfg, run, "show", "--json", todo_id)
+            alive = False
+            if r.returncode == 0:
+                try:
+                    alive = json.loads(r.stdout).get("status") in ("open", "suggested")
+                except (ValueError, AttributeError):
+                    alive = False
+            if alive:
+                args = ["edit", todo_id, "--title", title, "--clear-details"]
+                for d in details:
+                    args += ["--add-detail", d]
+                e = _wiki(cfg, run, *args)
+                if e.returncode != 0:
+                    raise RuntimeError(e.stderr)
+                return f"updated {todo_id}"
+    args = ["add", title, "--project", "hermes-harness"]
+    for d in details:
+        args += ["--detail", d]
+    a = _wiki(cfg, run, *args)
+    if a.returncode != 0:
+        raise RuntimeError(a.stderr)
+    lines = [ln.strip() for ln in a.stdout.splitlines() if ln.strip()]
+    if not lines:
+        raise RuntimeError("hermes-wiki todo add printed no id")
+    cfg.state_dir.mkdir(parents=True, exist_ok=True)
+    state.write_text(lines[-1] + "\n")
+    return f"added {lines[-1]}"
+
+
 def report_and_todo(cfg: Config, run: Runner, free: int) -> str:
-    return "not built"
+    items = docker_items(cfg, run) + cargo_targets(cfg.home) + data_dirs(cfg.home / "TIG")
+    title, details = todo_text(free, items, time.strftime("%Y-%m-%d"))
+    if cfg.dry_run:
+        print(title)
+        for d in details:
+            print(d)
+        return "would add or update todo"
+    return upsert_todo(cfg, run, title, details)
 
 
 def main(
