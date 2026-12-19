@@ -88,11 +88,13 @@ as a skip, not a failure.
 My call, open to change: hermes-harness, branch `feat/disk-cleanup`, under `laptop/disk-cleanup/`:
 
 - `disk_cleanup.py`: the job, Python standard library only, so it needs no virtualenv
-- `disk-cleanup.service` and `disk-cleanup.timer`: daily, `Persistent=true`, with `Nice=19` and
+- `units/disk-cleanup.service` and `units/disk-cleanup.timer`: daily, `Persistent=true`, with `Nice=19` and
   `IOSchedulingClass=idle` so a run does not slow the laptop
 - tests under `laptop/disk-cleanup/tests/`, run with pytest
 
-The units are symlinked into `~/.config/systemd/user/`, as `chaind.service` is. The service sets
+The units and the script are copied, not symlinked, by `laptop/disk-cleanup/install.sh`, as
+`wiki/install-laptop.sh` does. A symlink as for `chaind.service` would point into a checkout whose
+branch changes or a worktree that is deleted after merge. The service sets
 `SSH_AUTH_SOCK=%t/keyring/ssh` as `hermes-wiki-repos.service` does, because `hermes-wiki todo`
 pulls the wiki over ssh, and it calls `hermes-wiki`, `uv` and `docker` by absolute path, because
 the user manager's `PATH` does not include `~/.local/bin`.

@@ -47,3 +47,11 @@ jobs:
               *) echo "$f: unknown interpreter"; exit 1;;
             esac
           done
+  laptop:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.10" }
+      - run: pip install pytest && cd laptop/disk-cleanup && python -m pytest -q
+      - run: sudo apt-get install -y -qq shellcheck && shellcheck -S warning laptop/disk-cleanup/install.sh

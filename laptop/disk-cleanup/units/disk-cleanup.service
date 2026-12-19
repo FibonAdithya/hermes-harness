@@ -1,0 +1,12 @@
+[Unit]
+Description=Delete regenerable data (Docker, uv, scratch folders) and report large leftovers
+
+[Service]
+Type=oneshot
+# hermes-wiki todo pulls the wiki over ssh and needs the agent; set it here, not from the manager environment
+Environment=SSH_AUTH_SOCK=%t/keyring/ssh
+ExecStart=/usr/bin/python3 %h/.local/lib/disk-cleanup/disk_cleanup.py
+Nice=19
+IOSchedulingClass=idle
+TimeoutStartSec=2h
+# no Restart=: tomorrow's run is the retry
