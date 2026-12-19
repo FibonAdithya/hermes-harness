@@ -27,7 +27,10 @@ systemd user units.
 - Todo: title at most 120 characters, at most 15 detail lines, each at most 300 characters.
 - Commands are called by absolute path: `docker` from `shutil.which("docker")` falling back to
   `/usr/bin/docker`, `uv` at `~/.local/bin/uv`, `hermes-wiki` at `~/.local/bin/hermes-wiki`.
-- Every `run` call passes a timeout (prune commands 1800 s, `docker info` 20 s, wiki calls 120 s).
+- Every `run` call passes a timeout (prune commands 1800 s, `docker info` 20 s, wiki calls 120 s)
+  and `capture_output=True, text=True`, because the steps read `stdout` and `stderr` as strings.
+- Tests never run a real command and never touch a real path: every `main()` test passes a `cfg`
+  rooted in `tmp_path`, a `FakeRun`, and a monkeypatched `TIER1`.
 
 ## Review Focus
 
@@ -93,7 +96,12 @@ systemd user units.
   - `free_bytes_root() -> int`: `os.statvfs("/")`, `f_bavail * f_frsize`.
 - `FakeRun` in conftest: `FakeRun(results: dict[str, CompletedProcess])` keyed on the argv joined
   with spaces, prefix match on the longest key; records `calls: list[tuple[list[str], dict]]`
-  (argv and kwargs); unmatched argv returns exit 0 with empty output.
+  (argv and kwargs); unmatched argv returns exit 0 with empty output. It raises `AssertionError`
+  if a call lacks `capture_output=True`, `text=True` or a `timeout`, so a step that forgets them
+  fails every test that reaches it.
+- `cfg` fixture in conftest: `Config` with `home=tmp_path/"home"`, `tmp=tmp_path/"tmp"`,
+  `state_dir=tmp_path/"state"`, `docker="/x/docker"`, `uv="/x/uv"`, `hermes_wiki="/x/hermes-wiki"`,
+  `uid=1000`, `user="u"`.
 
 In this task `main` runs the step list it is given by a module-level
 `TIER1: list[tuple[str, Callable[[Config, Runner, float], str]]]`, which starts empty and is filled
@@ -106,10 +114,13 @@ a stub returning `"not built"` until Task 4.
   - `test_run_step_skip`: `fn` raises `Skip("docker down")` → status `"skipped"`, note `"docker down"`.
   - `test_run_step_failure_does_not_raise`: `fn` raises `RuntimeError("boom")` → status `"failed"`,
     `"boom"` in note.
-  - `test_main_exit_code`: monkeypatch `TIER1` with one ok step and one failing step; `main([], ...)`
-    returns 1 and both steps' log lines are printed (`capsys`); with only the ok step it returns 0.
-  - `test_main_runs_tier2_only_below_threshold`: monkeypatch `report_and_todo` to record calls;
-    `free_bytes` returning `threshold - 1` → called once; returning `threshold` → not called.
+  - `test_main_exit_code`: monkeypatch `TIER1` with a failing step **first** and an ok step second;
+    `main([], cfg=cfg, run=FakeRun({}), ...)` returns 1 and both steps' log lines are printed
+    (`capsys`), so a runner that stops at the first failure fails the test; with only the ok step
+    it returns 0.
+  - `test_main_runs_tier2_only_below_threshold`: monkeypatch `TIER1` to `[]` and `report_and_todo`
+    to record calls; pass `cfg` and `run=FakeRun({})`. `free_bytes` returning `threshold - 1` →
+    called once; returning `threshold` → not called.
   - `test_log_line`: `log_line(StepResult("uv", "ok", 3 * 1024**3, "pruned"))` ==
     `"step=uv status=ok freed=3.0G note=pruned"`.
 - [ ] **Step 2: Run** `cd laptop/disk-cleanup && uv run --with pytest python -m pytest -q tests/test_runner.py`.
@@ -147,10 +158,15 @@ a stub returning `"not built"` until Task 4.
   `os.utime` to set times relative to a fixed `NOW = 1_800_000_000.0`:
   - `test_old_folder_is_stale`: folder and its file 8 days old → in `stale_entries`.
   - `test_deep_new_file_keeps_folder`: folder 30 days old, `a/b/c.txt` 1 day old → not stale.
-  - `test_six_days_is_not_stale`: everything 6 days old → not stale (boundary).
-  - `test_symlink_not_followed`: a stale folder holds a symlink to a file outside `tmp_path`
-    whose mtime is new; the folder is still stale (the link's target time is not read), and after
-    `clean_stale` the outside file still exists.
+  - `test_six_days_is_not_stale`: everything 6 days old → not stale.
+  - `test_exactly_seven_days_is_not_stale`: newest mtime exactly `NOW - 7 * 86400` → not stale
+    ("more than 7 days" is strict, so this catches `<=` in place of `<`).
+  - `test_symlink_not_followed`: `tmp_path/root/old/link` is a symlink to `tmp_path/outside/f`,
+    whose mtime is `NOW`. Create every entry first, then set times: the link's own time with
+    `os.utime(link, (t, t), follow_symlinks=False)`, then `old`'s time, all 30 days old
+    (creating the link touches both, so setting times earlier leaves the folder fresh). The
+    folder is stale (the target's time is not read), and after `clean_stale` on `root`,
+    `outside/f` still exists.
   - `test_missing_root_skips`: `clean_stale(tmp_path / "nope", ...)` raises `Skip`.
   - `test_dry_run_deletes_nothing`: one stale folder; dry run returns a note naming it, the folder
     still exists.
@@ -159,7 +175,7 @@ a stub returning `"not built"` until Task 4.
 - [ ] **Step 2: Run** `uv run --with pytest python -m pytest -q tests/test_folders.py`.
   Expected: failures on the missing names.
 - [ ] **Step 3: Implement** the Interfaces above.
-- [ ] **Step 4: Run** the full suite. Expected: 14 passed.
+- [ ] **Step 4: Run** the full suite. Expected: 15 passed.
 - [ ] **Step 5: Commit**: `feat(disk-cleanup): remove scratch and pytest folders untouched for 7 days`.
 
 ---
@@ -192,8 +208,8 @@ a stub returning `"not built"` until Task 4.
     docker-stopped-containers, uv-cache.
 
 - [ ] **Step 1: Write the failing tests** in `tests/test_tools.py` with `FakeRun`:
-  - `test_docker_prune_commands`: docker up; running the three Docker steps records exactly these
-    argv after `docker info`: `[docker, "builder", "prune", "-f", "--filter", "until=72h"]`,
+  - `test_docker_prune_commands`: docker up; after running the three Docker steps, the recorded
+    argv that contain `"prune"` are exactly these, in this order (`docker info` runs before each): `[docker, "builder", "prune", "-f", "--filter", "until=72h"]`,
     `[docker, "image", "prune", "-f"]`, `[docker, "container", "prune", "-f", "--filter", "until=336h"]`.
   - `test_docker_down_skips_all_three`: `docker info` exits 1 → each of the three raises `Skip`, and
     no `prune` argv was recorded.
@@ -207,7 +223,7 @@ a stub returning `"not built"` until Task 4.
   - `test_tier1_order`: `[name for name, _ in TIER1]` equals the order above.
 - [ ] **Step 2: Run** `uv run --with pytest python -m pytest -q tests/test_tools.py`. Expected: failures.
 - [ ] **Step 3: Implement** the Interfaces above.
-- [ ] **Step 4: Run** the full suite. Expected: 22 passed.
+- [ ] **Step 4: Run** the full suite. Expected: 23 passed.
 - [ ] **Step 5: Check the uv lock message for real.** While a `uvx` MCP proxy is running
   (`pgrep -fa uvx` shows one; start any Claude session if not), run
   `UV_LOCK_TIMEOUT=10 ~/.local/bin/uv cache prune; echo "exit=$?"` and confirm stderr contains
@@ -237,10 +253,12 @@ a stub returning `"not built"` until Task 4.
   - `dir_size(p: Path) -> int`: sum of `lstat().st_blocks * 512` below `p`, no symlink following.
   - `cargo_targets(home: Path) -> list[Item]`: `os.walk(home)`; a directory named `target` that
     contains `CACHEDIR.TAG` is an item (hint `"cargo clean in <parent>"`) and is not descended
-    into. Prunes `.git` and `node_modules` from the walk. Hidden directories are walked, because
-    chain and fleet worktrees live under `~/.local/state` and `~/.fleet`.
+    into. Prunes `.git` and `node_modules` from the walk, and any directory on a different device
+    from `home` (`st_dev`), so a network mount under `$HOME` is never walked. Hidden directories
+    are walked, because chain and fleet worktrees live under `~/.local/state` and `~/.fleet`.
   - `data_dirs(root: Path, min_size: int = 1024**3) -> list[Item]`: directories named `runs` or
-    `data` under `root` (`~/TIG`), at least `min_size`, not descended into; prunes `.git`, `.venv`,
+    `data` under `root` (`~/TIG`); each is never descended into, and is an item if it holds at
+    least `min_size`; same device rule as `cargo_targets`; prunes `.git`, `.venv`,
     `node_modules`. Hint: `"check before deleting: may hold results"`.
   - `todo_text(free: int, items: list[Item], today: str) -> tuple[str, list[str]]`: title
     `f"Laptop disk: {gib(free)} free on /, below 30G. Decide what to delete"`; details: one line
@@ -249,7 +267,9 @@ a stub returning `"not built"` until Task 4.
     `"Logs: journalctl --user -u disk-cleanup.service"`. Every line cut to 300 characters.
   - `upsert_todo(cfg: Config, run: Runner, title: str, details: list[str]) -> str`: reads
     `cfg.state_dir / "todo-id"`. If it exists and `[hermes_wiki, "todo", "show", "--json", id]`
-    exits 0 with `json["closed"] is None`, runs `[hermes_wiki, "todo", "edit", id, "--title", title,
+    exits 0 with `json["status"]` in `("open", "suggested")` (the real record has `status` one of
+    `open`, `suggested`, `done`, and `closed` is a dict or null), runs
+    `[hermes_wiki, "todo", "edit", id, "--title", title,
     "--clear-details", "--add-detail", d1, "--add-detail", d2, ...]` and returns `"updated <id>"`.
     Otherwise runs `[hermes_wiki, "todo", "add", title, "--project", "hermes-harness",
     "--detail", d1, ...]`, takes the id from the last non-empty stdout line, writes it to the state
@@ -270,20 +290,23 @@ a stub returning `"not built"` until Task 4.
   - `test_cargo_targets_in_hidden_dir`: `tmp_path/.fleet/w/target/CACHEDIR.TAG` → found.
   - `test_data_dirs_threshold`: `runs` holding 2 KiB and `data` holding 0 bytes, `min_size=1024`
     → only `runs`.
-  - `test_todo_text_limits`: 25 items with 400-character labels → title ≤ 120 characters, at most
-    15 details, every detail ≤ 300 characters, and the first item line names the largest item.
+  - `test_todo_text_limits`: 25 items with distinct sizes and 400-character labels that each start
+    with a unique short name → title ≤ 120 characters, at most 15 details, every detail ≤ 300
+    characters, and the first item line (detail 2) contains the largest item's name.
   - `test_upsert_adds_when_no_state`: no state file; add prints `"0a1b2c\n"` → returns
     `"added 0a1b2c"`, state file holds `0a1b2c`, recorded argv starts
     `[hermes_wiki, "todo", "add", title, "--project", "hermes-harness"]`.
-  - `test_upsert_edits_open_item`: state `0a1b2c`; show returns `{"closed": null}` → one `edit`
-    call with `--clear-details`, no `add` call.
-  - `test_upsert_adds_when_closed`: show returns `{"closed": "2026-12-20"}` → `add` is called and
+  - `test_upsert_edits_open_item`: state `0a1b2c`; show returns
+    `{"id": "0a1b2c", "status": "open", "closed": null}` → one `edit` call with
+    `--clear-details`, no `add` call.
+  - `test_upsert_adds_when_closed`: show returns `{"id": "0a1b2c", "status": "done",
+    "closed": {"at": "2026-12-20", "by": "owner", "reason": "done"}}` → `add` is called and
     the state file now holds the new id.
   - `test_upsert_adds_when_removed`: show exits 1 → `add` is called.
   - `test_report_dry_run_calls_no_wiki`: dry run → no recorded argv contains `"todo"`.
 - [ ] **Step 2: Run** `uv run --with pytest python -m pytest -q tests/test_report.py`. Expected: failures.
 - [ ] **Step 3: Implement** the Interfaces above.
-- [ ] **Step 4: Run** the full suite. Expected: 33 passed.
+- [ ] **Step 4: Run** the full suite. Expected: 34 passed.
 - [ ] **Step 5: Commit**: `feat(disk-cleanup): tier 2 report kept in one todo item`.
 
 ---
@@ -312,9 +335,10 @@ after merge, so a symlink would point at a path that changes or disappears. We c
 - [ ] **Step 3: Add the CI job** `laptop` to `.github/workflows/ci.yml`, modelled on `box`:
   `actions/setup-python@v5` with `python-version: "3.10"`, then
   `pip install pytest && cd laptop/disk-cleanup && python -m pytest -q`, then
-  `shellcheck -S warning laptop/disk-cleanup/install.sh`.
-- [ ] **Step 4: Verify locally:** `shellcheck -S warning laptop/disk-cleanup/install.sh` exits 0 (if
-  shellcheck is not installed, say so in the report; CI runs it), and
+  `sudo apt-get install -y -qq shellcheck && shellcheck -S warning laptop/disk-cleanup/install.sh`
+  (the `box` job installs it the same way).
+- [ ] **Step 4: Verify locally:** shellcheck is not installed on the laptop, so run
+  `uvx --from shellcheck-py shellcheck -S warning laptop/disk-cleanup/install.sh`; it must exit 0. And
   `systemd-analyze --user verify laptop/disk-cleanup/units/disk-cleanup.service laptop/disk-cleanup/units/disk-cleanup.timer`
   prints no errors about these units.
 - [ ] **Step 5: Write `README.md`**: install, `python3 ~/.local/lib/disk-cleanup/disk_cleanup.py --dry-run`,
