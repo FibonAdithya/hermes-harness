@@ -151,7 +151,54 @@ TIER1: list[tuple[str, Callable[[Config, Runner, float], str]]] = [
     ),
 ]
 
-# Task 3 appends the Docker and uv steps.
+def docker_up(cfg: Config, run: Runner) -> bool:
+    try:
+        r = run([cfg.docker, "info"], capture_output=True, text=True, timeout=20)
+    except (FileNotFoundError, subprocess.TimeoutExpired):
+        return False
+    return r.returncode == 0
+
+
+def docker_step(cfg: Config, run: Runner, args: list[str]) -> str:
+    if not docker_up(cfg, run):
+        raise Skip("docker not running")
+    if cfg.dry_run:
+        return "would run: docker " + " ".join(args)
+    r = run([cfg.docker, *args], capture_output=True, text=True, timeout=1800)
+    if r.returncode != 0:
+        raise RuntimeError(r.stderr)
+    lines = r.stdout.strip().splitlines()
+    return lines[-1] if lines else ""
+
+
+def uv_prune(cfg: Config, run: Runner) -> str:
+    if cfg.dry_run:
+        return "would run: uv cache prune"
+    env = {**os.environ, "UV_LOCK_TIMEOUT": "10"}
+    r = run(
+        [cfg.uv, "cache", "prune"],
+        capture_output=True, text=True, timeout=1800, env=env,
+    )
+    if r.returncode != 0:
+        if "lock" in r.stderr.lower():
+            raise Skip("uv cache locked by a running uv process")
+        raise RuntimeError(r.stderr)
+    lines = r.stdout.strip().splitlines()
+    return lines[-1] if lines else ""
+
+
+def _docker_entry(name: str, args: list[str]):
+    return (name, lambda cfg, run, now: docker_step(cfg, run, args))
+
+
+TIER1.extend(
+    [
+        _docker_entry("docker-build-cache", ["builder", "prune", "-f", "--filter", "until=72h"]),
+        _docker_entry("docker-dangling-images", ["image", "prune", "-f"]),
+        _docker_entry("docker-stopped-containers", ["container", "prune", "-f", "--filter", "until=336h"]),
+        ("uv-cache", lambda cfg, run, now: uv_prune(cfg, run)),
+    ]
+)
 
 
 def report_and_todo(cfg: Config, run: Runner, free: int) -> str:
