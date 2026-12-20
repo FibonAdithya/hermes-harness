@@ -21,6 +21,7 @@ in the same pull request.
 | `droplet/**` | droplet |
 | `executor/**` | executor |
 | `friends/**` | friends |
+| `laptop/**` | laptop |
 | `tuner/**` | tuner |
 | `wiki/**` | wiki |
 | `docs/**` | docs |
