@@ -122,9 +122,12 @@ def newest_mtime(path: Path) -> float:
 
 def stale_entries(root: Path, now: float, days: int) -> list[Path]:
     cutoff = now - days * 86400
+    root_dev = _dev(root)
     stale = []
     for child in sorted(root.iterdir(), key=lambda p: p.name):
         try:
+            if _dev(child) != root_dev:
+                continue  # a mount point: never delete another filesystem's contents
             if newest_mtime(child) < cutoff:
                 stale.append(child)
         except OSError:

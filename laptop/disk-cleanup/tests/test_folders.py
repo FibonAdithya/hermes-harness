@@ -189,6 +189,22 @@ def test_entry_with_other_device_is_never_stale(tmp_path, monkeypatch):
     assert (root / "a" / "m" / "f").exists()
 
 
+def test_entry_that_is_a_mount_point_is_never_stale(tmp_path, monkeypatch):
+    root = tmp_path / "root"
+    (root / "m").mkdir(parents=True)
+    (root / "m" / "f").write_text("x")
+    age(root / "m" / "f", 30)
+    age(root / "m", 30)
+    real = disk_cleanup._dev
+    monkeypatch.setattr(
+        disk_cleanup, "_dev",
+        lambda p: real(p) + 1 if Path(p).name == "m" or Path(p).parent.name == "m" else real(p),
+    )
+    assert stale_entries(root, NOW, 7) == []
+    assert clean_stale(root, NOW, 7, False) == "removed 0"
+    assert (root / "m" / "f").exists()
+
+
 def test_vanished_entry_is_not_a_failure(tmp_path, monkeypatch):
     root = tmp_path / "root"
     (root / "a").mkdir(parents=True)
