@@ -1,0 +1,7 @@
+[Unit]
+Description=Deploy chain main to the box when it moves
+
+[Service]
+Type=oneshot
+Environment=PATH=%h/.local/bin:/usr/local/bin:/usr/bin:/bin
+ExecStart=%h/TIG/hermes-harness/box/chain-pull.sh

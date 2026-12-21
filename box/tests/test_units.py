@@ -115,3 +115,32 @@ def test_install_survives_chaind_failing_to_start(tmp_path):
     assert "--user enable --now chaind.service" in log.read_text()
     assert "chaind failed to start; see journalctl --user -u chaind" in p.stderr
     assert "installed verbs:" in p.stdout
+
+
+# --- chain-pull (box/units/chain-pull.*, box/chain-pull.sh) ------------------
+
+CHAIN_PULL = REPO / "box" / "units" / "chain-pull.service"
+CHAIN_PULL_TIMER = REPO / "box" / "units" / "chain-pull.timer"
+
+
+def test_chain_pull_service_runs_the_box_script():
+    assert "ExecStart=%h/TIG/hermes-harness/box/chain-pull.sh" in CHAIN_PULL.read_text().splitlines()
+    assert (REPO / "box" / "chain-pull.sh").stat().st_mode & 0o111
+
+
+def test_chain_pull_service_path_has_uv():
+    # make setup in deploy_chain needs uv, which lives in ~/.local/bin
+    path = next(line for line in CHAIN_PULL.read_text().splitlines() if line.startswith("Environment=PATH="))
+    assert path.split("=", 2)[2].split(":")[0] == "%h/.local/bin"
+
+
+def test_chain_pull_timer_avoids_harness_pull_minute():
+    timer = _section(CHAIN_PULL_TIMER, "Timer")
+    harness = _section(REPO / "box" / "units" / "harness-pull.timer", "Timer")
+    assert timer["OnCalendar"] == ["*:7/15"]
+    assert timer["OnCalendar"] != harness["OnCalendar"]
+
+
+def test_install_enables_no_timer():
+    text = (REPO / "box" / "install.sh").read_text()
+    assert not re.search(r"enable[^\n]*\.timer", text)
