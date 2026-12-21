@@ -46,5 +46,16 @@ print(json.dumps({
     "pull": False, "bin": home + "/.local/bin/hermes-wiki", "gh": os.environ["WIKI_GH"],
     "claude": "/usr/local/bin/claude"}, indent=2))' > "$wikicfg"
 fi
+# herdr learns a Claude agent's session id only from its SessionStart hook in
+# ~/.claude/settings.json, and fleet finds each agent's transcript, and so its spend,
+# by that id. The hook was once lost when settings.json was rewritten, and every fleet
+# agent then read as free, so every install registers it again. `herdr integration
+# status` checks only the hook script, not the settings entry, so it cannot tell.
+herdr="$HOME/.local/bin/herdr"
+if [ -x "$herdr" ]; then
+  "$herdr" integration install claude >/dev/null || echo "herdr integration install claude failed; fleet will read agent spend as zero" >&2
+else
+  echo "herdr not installed at $herdr: fleet agents cannot run on this box" >&2
+fi
 # Timers are installed but never enabled here. Enabling is the owner's act after the dry night.
 echo "installed verbs: $(cd "$here/verbs" && printf "%s " *)"
