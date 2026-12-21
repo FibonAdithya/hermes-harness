@@ -6,7 +6,8 @@
 #
 # A sha the verb refused is written to chain-pull-failed.sha, reported once (this
 # unit fails, and job watch reports the failed timer) and not tried again until
-# main moves. A refusal because another deploy holds the lock is retried next tick.
+# main moves. A refusal because another deploy holds the lock, or because main moved
+# between this fetch and the verb's, is retried next tick.
 # CHAIN_DIR and CHAIN_PULL_VERB exist for the tests.
 set -euo pipefail
 chain="${CHAIN_DIR:-$HOME/chain}"
@@ -37,6 +38,11 @@ if [ "$out" = '{"error": "a deploy is already running"}' ]; then
   echo "another deploy is running; chain ${want:0:12} is tried next tick"
   exit 0
 fi
+case "$out" in
+  '{"error": "main is at '*)
+    echo "main moved during the deploy; the new main is tried next tick: $out"
+    exit 0 ;;
+esac
 mkdir -p "$share"
 printf '%s\n' "$want" > "$failed"
 echo "chain ${want:0:12} was not deployed: $out" >&2

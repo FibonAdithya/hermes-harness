@@ -127,3 +127,11 @@ def test_fetch_failure_fails_without_deploying(tmp_path):
     assert r.returncode != 0
     assert not _called(tmp_path)
     assert not (_share(home) / "chain-pull-failed.sha").exists()
+
+
+def test_main_moving_during_deploy_is_retried_next_tick(tmp_path):
+    # main moved between this script's fetch and the verb's: not a failure of the commit
+    out = '{"error": "main is at cccccccccccc, not the approved bbbbbbbbbbbb; request a new deploy"}'
+    r, home = _run(tmp_path, B, verb_rc=2, verb_out=out)
+    assert r.returncode == 0, r.stderr
+    assert not (_share(home) / "chain-pull-failed.sha").exists()

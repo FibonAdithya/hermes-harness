@@ -45,6 +45,8 @@ approval of the commit.
      - Exit 0: delete `chain-pull-failed.sha` if present; log the deployed sha.
      - Refused with "a deploy is already running": exit 0 without a failed stamp, so the next tick
        tries again.
+     - Refused with "main is at ..., not the approved ...": `main` moved between this script's
+       fetch and the verb's. Exit 0 without a failed stamp; the next tick deploys the new `main`.
      - Any other refusal: write `want` to `chain-pull-failed.sha`, print the refusal and exit 1.
        The failed unit is what job watch reports to the owner.
 - The `deploy chain <sha>` reply to Hermes stays as it is, for rollback and redeploy by hand. A hand
