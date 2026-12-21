@@ -144,3 +144,45 @@ def test_chain_pull_timer_avoids_harness_pull_minute():
 def test_install_enables_no_timer():
     text = (REPO / "box" / "install.sh").read_text()
     assert not re.search(r"enable[^\n]*\.timer", text)
+
+
+# --- fleet on adi's PATH (box/fleet.sh) --------------------------------------
+
+def test_install_puts_fleet_on_path_for_agents(tmp_path):
+    """Agents that fleet starts in herdr panes run `fleet handoff` from their worktree.
+
+    The wrapper must run the deployed ~/TIG/fleet with uv's absolute path (uv is not on the
+    box's non-interactive PATH), keep the caller's cwd (fleet reads the worktree it is run
+    in) and pass every argument through unchanged.
+    """
+    import os
+    import subprocess
+    home, fake = tmp_path / "home", tmp_path / "bin"
+    (home / ".local" / "bin").mkdir(parents=True)
+    fake.mkdir()
+    log = tmp_path / "uv.log"
+    # The uv the wrapper must use, at ~/.local/bin/uv. It records its arguments and cwd.
+    home_uv = home / ".local" / "bin" / "uv"
+    home_uv.write_text(f'#!/bin/sh\npwd > "{log}"\nfor a in "$@"; do echo "[$a]" >> "{log}"; done\n')
+    home_uv.chmod(0o755)
+    # A uv on PATH that records nothing: a wrapper calling bare `uv` would leave no log.
+    for name in ("systemctl", "docker", "uv"):
+        (fake / name).write_text("#!/bin/sh\nexit 0\n")
+        (fake / name).chmod(0o755)
+    env = {"HOME": str(home), "PATH": f"{fake}:/usr/bin:/bin", "UV": str(fake / "uv")}
+    p = subprocess.run(["bash", str(REPO / "box" / "install.sh")], env=env, capture_output=True, text=True,
+                       timeout=60, check=False)
+    assert p.returncode == 0, p.stderr
+
+    wrapper = home / ".local" / "bin" / "fleet"
+    assert wrapper.resolve() == (REPO / "box" / "fleet.sh").resolve()
+    worktree = tmp_path / "worktree"
+    worktree.mkdir()
+    agent_env = {"HOME": str(home), "PATH": f"{home / '.local' / 'bin'}:{fake}:/usr/bin:/bin"}
+    r = subprocess.run(["fleet", "handoff", "--summary", "two words"], cwd=worktree, env=agent_env,
+                       capture_output=True, text=True, timeout=30, check=False)
+    assert r.returncode == 0, r.stderr
+    lines = log.read_text().splitlines()
+    assert lines[0] == str(worktree)
+    assert lines[1:] == ["[run]", "[--quiet]", "[--project]", f"[{home / 'TIG' / 'fleet'}]", "[fleet]",
+                         "[handoff]", "[--summary]", "[two words]"]
