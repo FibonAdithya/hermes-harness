@@ -1,4 +1,5 @@
 import json
+import os
 import subprocess
 from pathlib import Path
 
@@ -12,10 +13,38 @@ HOME = Path("/home/adi")
 def test_fleet_command_shape():
     wd, argv, secs = boxlib.fleet_command(HOME, "fleet-fixture", hours=8)
     assert wd == HOME / "TIG" / "fleet-fixture"
-    assert argv[:3] == ["uv", "run", "--project"]
-    assert argv[3] == str(HOME / "TIG" / "fleet")
-    assert argv[4:] == ["fleet", "run", "--new-run"]
+    # fleet-prime.sh fills the offline caches from origin/<base>, then execs the rest.
+    prime = Path(boxlib.__file__).resolve().parent / "fleet-prime.sh"
+    assert argv[:2] == [str(prime), "integration"]
+    assert os.access(prime, os.X_OK)
+    # uv by its absolute path: a night inherits its starter's PATH, which may lack ~/.local/bin.
+    assert argv[2:5] == [str(HOME / ".local" / "bin" / "uv"), "run", "--project"]
+    assert argv[5] == str(HOME / "TIG" / "fleet")
+    assert argv[6:] == ["fleet", "run", "--new-run"]
     assert secs == 8 * 3600
+
+
+def _target(home: Path, text: str) -> None:
+    (home / "TIG" / "fleet-fixture").mkdir(parents=True)
+    (home / "TIG" / "fleet-fixture" / "fleet.toml").write_text(text)
+
+
+def test_fleet_command_primes_from_the_targets_integration_branch(tmp_path):
+    _target(tmp_path, '[repo]\nslug = "o/r"\nintegration_branch = "release/next"\n')
+    assert boxlib.fleet_command(tmp_path, "fleet-fixture", hours=1)[1][1] == "release/next"
+
+
+def test_fleet_command_defaults_the_branch_as_fleet_does(tmp_path):
+    _target(tmp_path, '[repo]\nslug = "o/r"\n')
+    assert boxlib.fleet_command(tmp_path, "fleet-fixture", hours=1)[1][1] == "integration"
+
+
+def test_fleet_command_refuses_a_branch_that_is_not_a_plain_ref(tmp_path):
+    for bad in ("-x", "a b", "a..b", ""):
+        home = tmp_path / str(abs(hash(bad)))
+        _target(home, f'[repo]\nslug = "o/r"\nintegration_branch = "{bad}"\n')
+        with pytest.raises(ValueError):
+            boxlib.fleet_command(home, "fleet-fixture", hours=1)
 
 
 def test_fleet_command_refuses_bad_repo_and_hours():
