@@ -178,7 +178,8 @@ def test_install_puts_fleet_on_path_for_agents(tmp_path):
     assert wrapper.resolve() == (REPO / "box" / "fleet.sh").resolve()
     worktree = tmp_path / "worktree"
     worktree.mkdir()
-    agent_env = {"HOME": str(home), "PATH": f"{home / '.local' / 'bin'}:{fake}:/usr/bin:/bin"}
+    # The silent uv comes first, so only the wrapper's absolute path reaches the recording one.
+    agent_env = {"HOME": str(home), "PATH": f"{fake}:{home / '.local' / 'bin'}:/usr/bin:/bin"}
     r = subprocess.run(["fleet", "handoff", "--summary", "two words"], cwd=worktree, env=agent_env,
                        capture_output=True, text=True, timeout=30, check=False)
     assert r.returncode == 0, r.stderr
