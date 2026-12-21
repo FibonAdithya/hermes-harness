@@ -237,13 +237,38 @@ def _name(s: str) -> str:
     return s
 
 
+# A plain branch name: no leading dash (it would read as an option), no spaces, no "..".
+BRANCH_RE = re.compile(r"[A-Za-z0-9_][A-Za-z0-9._/-]*")
+
+
+def fleet_base(workdir: Path) -> str:
+    """The target's integration branch, read as fleet reads it ([repo] integration_branch,
+    default "integration"). A missing fleet.toml gives the default: run_fleet refuses that
+    target before a night starts."""
+    import tomllib  # here, not at the top: boxlib stays importable on the laptop's Python 3.10
+
+    path = Path(workdir) / "fleet.toml"
+    base = "integration"
+    if path.is_file():
+        base = tomllib.loads(path.read_text()).get("repo", {}).get("integration_branch", "integration")
+    if not isinstance(base, str) or not BRANCH_RE.fullmatch(base) or ".." in base:
+        raise ValueError(f"[repo] integration_branch is not a plain branch name: {base!r}")
+    return base
+
+
 def fleet_command(home: Path, repo: str, hours: int) -> tuple[Path, list[str], int]:
+    """fleet-prime.sh fills the offline package caches from origin/<base>, then execs fleet.
+    uv is named by its absolute path because a night inherits its starter's PATH, and a
+    plain `ssh tig-adi` PATH has no ~/.local/bin."""
     repo = _name(repo)
     if not 1 <= int(hours) <= MAX_FLEET_HOURS:
         raise ValueError(f"hours must be 1..{MAX_FLEET_HOURS}")
     home = Path(home)
     workdir = home / "TIG" / repo
-    argv = ["uv", "run", "--project", str(home / "TIG" / "fleet"), "fleet", "run", "--new-run"]
+    prime = Path(__file__).resolve().parent / "fleet-prime.sh"
+    argv = [str(prime), fleet_base(workdir),
+            str(home / ".local" / "bin" / "uv"), "run", "--project", str(home / "TIG" / "fleet"),
+            "fleet", "run", "--new-run"]
     return workdir, argv, int(hours) * 3600
 
 
