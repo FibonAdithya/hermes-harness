@@ -187,3 +187,57 @@ def test_install_puts_fleet_on_path_for_agents(tmp_path):
     assert lines[0] == str(worktree)
     assert lines[1:] == ["[run]", "[--quiet]", "[--project]", f"[{home / 'TIG' / 'fleet'}]", "[fleet]",
                          "[handoff]", "[--summary]", "[two words]"]
+
+
+# --- herdr's Claude hook (fleet reads agent spend through it) ----------------
+
+def _install_with_fake_herdr(tmp_path, herdr_rc: int):
+    import os
+    import subprocess
+    home, fake = tmp_path / "home", tmp_path / "bin"
+    (home / ".local" / "bin").mkdir(parents=True)
+    fake.mkdir()
+    log = tmp_path / "herdr.log"
+    herdr = home / ".local" / "bin" / "herdr"
+    herdr.write_text(f'#!/bin/sh\necho "$*" >> "{log}"\nexit {herdr_rc}\n')
+    herdr.chmod(0o755)
+    for name in ("systemctl", "docker", "uv"):
+        (fake / name).write_text("#!/bin/sh\nexit 0\n")
+        (fake / name).chmod(0o755)
+    env = {"HOME": str(home), "PATH": f"{fake}:/usr/bin:/bin", "UV": str(fake / "uv")}
+    p = subprocess.run(["bash", str(REPO / "box" / "install.sh")], env=env, capture_output=True, text=True,
+                       timeout=60, check=False)
+    return p, log
+
+
+def test_install_registers_herdrs_claude_hook(tmp_path):
+    """herdr learns a Claude agent's session id only from its SessionStart hook in
+    ~/.claude/settings.json, and fleet finds the agent's transcript, and so its spend,
+    by that id. The box's settings lost the hook on 2026-12-08 and every fleet agent
+    then read as free, so every install registers it again. herdr is not on the box's
+    non-interactive PATH, so it is called by its absolute path."""
+    p, log = _install_with_fake_herdr(tmp_path, 0)
+    assert p.returncode == 0, p.stderr
+    assert log.read_text().splitlines() == ["integration install claude"]
+
+
+def test_install_survives_a_failed_herdr_hook_install(tmp_path):
+    p, log = _install_with_fake_herdr(tmp_path, 1)
+    assert p.returncode == 0, p.stderr
+    assert "herdr integration install claude failed" in p.stderr
+    assert "installed verbs:" in p.stdout
+
+
+def test_install_without_herdr_says_so(tmp_path):
+    import os
+    import subprocess
+    home, fake = tmp_path / "home", tmp_path / "bin"
+    fake.mkdir()
+    for name in ("systemctl", "docker", "uv"):
+        (fake / name).write_text("#!/bin/sh\nexit 0\n")
+        (fake / name).chmod(0o755)
+    env = {"HOME": str(home), "PATH": f"{fake}:/usr/bin:/bin", "UV": str(fake / "uv")}
+    p = subprocess.run(["bash", str(REPO / "box" / "install.sh")], env=env, capture_output=True, text=True,
+                       timeout=60, check=False)
+    assert p.returncode == 0, p.stderr
+    assert "herdr not installed" in p.stderr
