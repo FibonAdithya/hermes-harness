@@ -49,6 +49,7 @@ Never record secrets: no passwords, API keys, tokens, card numbers or one-time c
 
 Work through these sections after the notes.
 
+- Never edit, merge, split, move or delete anything under `linkedin/`.
 - **backfill**: add frontmatter to each listed page, with a `type`, tags from `TAGS.md`, a `summary` and `updated`. Choose the `type` and tags from the page's content. A page about a person, or about money, investments or health, must get `type: person` or a private tag; when unsure, add a private tag.
 - **over_cap**: a page is capped at 1,500 words of body text. Split an over-cap page into linked pages, or cut stale material. Pages with `type: log` are exempt. Only pages that already have frontmatter get size operations; a page without frontmatter waits until it has been backfilled.
 - **past_review**: update the page and its `review_by`, extend `review_by`, or delete the page if it is no longer true.

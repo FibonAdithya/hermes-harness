@@ -391,3 +391,22 @@ def test_lint_skips_summaries_of_script_written_pages(tmp_path):
     assert _summary_lint(tmp_path / "missing", pages) == {n: ["unknown tag: nosuchtag"] for n in names}
     pages = {n: _with_summary("see [[gamma]]" + "x" * 300, log) for n in names}
     assert _summary_lint(tmp_path / "bad", pages) == {n: ["unknown tag: nosuchtag"] for n in names}
+
+
+def test_linkedin_pages_not_orphans_or_linted(tmp_path):
+    text = "---\ntype: log\ntags: [people, nosuchtag]\nupdated: 2026-10-01\n---\nSee [[missing-page]].\n"
+    names = ("linkedin/performance", "linkedin/post-notes", "linkedin/other")
+    build_wiki(tmp_path, unindexed={n: text for n in names})
+    out = worklist.build(tmp_path, TODAY)
+    assert [o for o in out["orphans"] if o.startswith("linkedin/")] == ["linkedin/other"]
+    linted = [e for e in out["lint"] if e["page"].startswith("linkedin/")]
+    assert {e["page"] for e in linted} == {"linkedin/other"}
+    assert {"page": "linkedin/other", "problem": "broken link: [[missing-page]]"} in linted
+    assert {"page": "linkedin/other", "problem": "unknown tag: nosuchtag"} in linted
+
+
+def test_linkedin_pages_still_report_secrets(tmp_path):
+    text = "---\ntype: log\ntags: [people]\nupdated: 2026-10-01\n---\npassword: hunter22x\n"
+    build_wiki(tmp_path, unindexed={"linkedin/post-notes": text})
+    assert {"page": "linkedin/post-notes", "problem": "secret pattern: password"} in worklist.build(
+        tmp_path, TODAY)["lint"]

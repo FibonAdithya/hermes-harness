@@ -39,16 +39,25 @@ if in_progress; then
   exit 3
 fi
 
-# Generated files: only the todo commands and the nightly job write them, through GitHub.
+# Generated files: only the todo commands, the nightly job and the laptop's `hermes-wiki linkedin`
+# write them, through GitHub.
 # A local edit (including a deletion) would be snapshotted and pushed over the generated
 # copy, so restore them from HEAD first. A local copy that HEAD lacks (untracked or newly
 # staged) would be pushed as if generated, so remove it.
-for p in agent-todos.jsonl agent-todos.md; do
+linkedin_re='linkedin/(snapshots-[0-9]{4}\.jsonl|performance\.md)'
+# As for generated_paths below: names in HEAD, in the index or in the working tree.
+mapfile -d '' -t linkedin_paths < <({ git ls-tree -z --name-only HEAD linkedin/
+  git ls-files -z -co -- linkedin; } | LC_ALL=C grep -zxE "$linkedin_re" | sort -zu)
+for p in agent-todos.jsonl agent-todos.md "${linkedin_paths[@]}"; do
+  case "$p" in
+    linkedin/*) writer="hermes-wiki linkedin writes" ;;
+    *) writer="the todo commands write" ;;
+  esac
   if ! git cat-file -e "HEAD:$p" 2>/dev/null; then
     if [ -e "$p" ] || [ -L "$p" ] || git ls-files --error-unmatch -- "$p" >/dev/null 2>&1; then
       git rm -q --cached --ignore-unmatch -- "$p"
       rm -f -- "$p"
-      echo "removed local $p; only the todo commands write it" >&2
+      echo "removed local $p; only $writer it" >&2
     fi
     continue
   fi

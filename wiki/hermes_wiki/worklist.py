@@ -155,6 +155,10 @@ def _lint(all_pages, tags: set[str], summaries: bool) -> list[dict]:
     """`summaries` is False until the wiki has generated subindexes, so a wiki that has not migrated is not flooded."""
     out = []
     for p in all_pages:
+        for sid in secretscan.find_secrets(p.body):
+            out.append({"page": p.name, "problem": f"secret pattern: {sid}"})
+        if p.name in schema.LINKEDIN_PAGES:
+            continue
         if p.meta is not None and not p.infra:
             out.extend({"page": p.name, "problem": prob} for prob in _key_problems(p.meta))
         if p.meta is not None and "tags" in p.meta:
@@ -169,8 +173,6 @@ def _lint(all_pages, tags: set[str], summaries: bool) -> list[dict]:
             for target in pagelib.links(p.body):
                 if pagelib.resolve(target, all_pages) is None:
                     out.append({"page": p.name, "problem": f"broken link: [[{_short(target)}]]"})
-        for sid in secretscan.find_secrets(p.body):
-            out.append({"page": p.name, "problem": f"secret pattern: {sid}"})
     return out
 
 
@@ -195,7 +197,7 @@ def build(root: Path, today: date, note_limit: int = 30, backfill_limit: int = 1
 
     inbound = pagelib.inbound(all_pages)
     infra = {p.name for p in all_pages if p.infra}
-    orphans = [p.name for p in content if not (inbound[p.name] - infra - {p.name})]
+    orphans = [p.name for p in content if p.name not in schema.LINKEDIN_PAGES and not (inbound[p.name] - infra - {p.name})]
 
     proposals = Counter(t for n in notes for t in _list((n["meta"] or {}).get("suggest_tags"))
                         if len(t) <= META_CHARS)
