@@ -22,7 +22,7 @@ The text exactly as it was posted.
 It can have several paragraphs.
 ````
 
-- The heading is `## ` and the post ID, with nothing after it. The ID is the long number in the post's URL, after `share-`, `activity-` or `ugcPost-`.
+- The heading is `## ` and the post ID, with nothing after it. The ID is the long number in the post's URL, after `share-`, `activity-` or `ugcPost-`. One post can have different IDs in different links, so when `linkedin/performance.md` lists the post, use the ID and URL shown there.
 - Topics: `benchmarks`, `legibility`, `autoresearch`, `investing`, `self-improving`, `maths`, `career`, `other`
 - Hooks: `claim`, `question`, `story`, `result`, `announcement`, `other`
 - `topic` is what the post is about. `hook` is what its opening line does. Pick one of each from the lists and never make up a new value. Use `other` when none fits.
@@ -42,6 +42,10 @@ summary: "topic, hook and posted text of each LinkedIn post"
 ```
 
 Keep both tags. They keep the page private. Set `updated` to today's date whenever you change the page.
+
+## Problems listed under "Needs a note"
+
+A line with text after the ID or URL describes a problem in an existing section. Correct that section. `no post with this ID in any export yet` is normal for a post newer than the latest export. For an older post the ID is wrong: replace it with the one `linkedin/performance.md` shows for that post.
 
 ## Where the text comes from
 

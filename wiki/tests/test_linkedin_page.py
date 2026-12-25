@@ -145,3 +145,10 @@ def test_who_sees_it():
 def test_same_input_same_page():
     snaps = [snap(after(d), [fig(DAY), fig(after(3))], days=k) for d, k in ((8, 7), (8, 365), (15, 7), (1, 7))]
     assert page(*snaps) == page(*snaps[::-1]) == page(snaps[2], snaps[0], snaps[3], snaps[1])
+
+
+def test_note_for_an_unknown_post_is_listed():
+    known = fig(DAY)
+    stray = pid(after(3))
+    text = section(page(snap(after(8), [known]), notes=note(known["id"]) + note(stray)), "Needs a note")
+    assert text == f"- {stray}: no post with this ID in any export yet"

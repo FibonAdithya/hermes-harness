@@ -3,6 +3,7 @@ import io
 import json
 import os
 import sys
+import zipfile
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 
@@ -359,3 +360,16 @@ def test_installer():
     assert "--extra linkedin" in text
     assert "hermes-wiki-linkedin.service" in text and "hermes-wiki-linkedin.timer" in text
     assert "enable" not in text
+
+
+def test_damaged_xml_is_rejected_and_the_good_file_still_lands(env):
+    good = env.add()
+    bad = env.downloads / "AggregateAnalytics_a.xlsx"
+    with zipfile.ZipFile(good) as src, zipfile.ZipFile(bad, "w") as dst:
+        for name in src.namelist():
+            data = src.read(name)
+            dst.writestr(name, data[:len(data) // 2] if name.endswith("sheet1.xml") else data)
+    env.touch(bad)
+    assert env.run() == 0
+    assert len(env.lines()) == 1 and len(env.todos) == 1
+    assert env.state()["rejected"] == {sha(bad): "not a readable xlsx file"}

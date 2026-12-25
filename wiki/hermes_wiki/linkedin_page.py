@@ -89,6 +89,8 @@ def _needs_note(posts: list[Post], notes_text: str) -> list[str]:
             out.append(f"- {p.id} {p.url}: {problems.pop(p.id)}")
         elif p.id not in notes:
             out.append(f"- {p.id} {p.url}")
+    known = {p.id for p in posts}
+    problems |= {pid: "no post with this ID in any export yet" for pid in notes if pid not in known}
     out += [f"- {pid}: {problem}" for pid, problem in sorted(problems.items())]
     return out or ["None."]
 

@@ -3,7 +3,7 @@ from datetime import date, datetime, timezone
 import pytest
 
 from hermes_wiki.linkedin_export import ExportError, parse_export, post_id, posted_at
-from linkedinfixture import POST_COLUMNS, make_export, pid, post_row, url
+from linkedinfixture import DEMO_COLUMNS, POST_COLUMNS, make_export, pid, post_row, url
 
 START, END = date(2026, 12, 19), date(2026, 12, 25)
 DAY = date(2026, 12, 20)
@@ -119,3 +119,15 @@ def test_posted_at():
     assert posted_at(p, date(2026, 12, 21)) is not None
     assert posted_at(p, date(2026, 12, 22)) is None
     assert posted_at("9" * 40, date(2026, 12, 20)) is None  # far outside any real date
+
+
+@pytest.mark.parametrize("pct", ["20.5%", "", "about 3%"])
+def test_unreadable_percentage_rejected(tmp_path, pct):
+    with pytest.raises(ExportError) as e:
+        parsed(tmp_path, sheets={"CONTENT DEMOGRAPHICS": [DEMO_COLUMNS, ["Seniority", "Senior", pct]]})
+    assert str(e.value) == f"CONTENT DEMOGRAPHICS: bad percentage {pct!r}"
+
+
+def test_blank_post_type_rejected(tmp_path):
+    with pytest.raises(ExportError, match="^MOST RECENT POSTS: blank Post type$"):
+        parsed(tmp_path, posts=[post_row(url(A), DAY, Post_type="")])

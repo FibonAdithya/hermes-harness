@@ -47,7 +47,30 @@ def test_ready_at_seven_days_and_needed_at_eight(weekly, capsys):
     for days, status in ((7, "READY"), (8, "EXPORT_NEEDED")):
         today = END + timedelta(days=days)
         assert weekly.main(WIKI, run=FakeRun(page()), today=today) == 0
-        assert capsys.readouterr().out == f"STATUS: {status}\nTODAY: {today}\n\n{page()}"
+        out = capsys.readouterr().out
+        assert out.startswith(f"STATUS: {status}\nTODAY: {today}\n")
+        assert out.endswith(f"\n\n{page()}")
+        assert ("## Posts to report" in out) == (status == "READY")
+
+
+def _to_report(out):
+    return out.split("## Posts to report\n", 1)[1].split("\n---\n", 1)[0].strip()
+
+
+def test_posts_to_report_are_those_of_the_last_21_days(weekly, capsys):
+    today = after(30)
+    figs = [fig(after(d), slug=f"day-{d}") for d in (0, 8, 9, 20)]
+    text = render_page([snap(after(16), figs[:3]), snap(after(29), figs)], "", today)
+    assert weekly.main(WIKI, run=FakeRun(text), today=today) == 0
+    rows = _to_report(capsys.readouterr().out).splitlines()
+    assert ["day 20" in rows[0], "day 9" in rows[1]] == [True, True] and len(rows) == 2
+    assert all(r in text.splitlines() for r in rows)  # copied unchanged
+
+
+def test_no_posts_to_report_is_said(weekly, capsys):
+    text = render_page([snap(after(30), [fig(DAY)])], "", after(30))
+    weekly.main(WIKI, run=FakeRun(text), today=after(30))
+    assert _to_report(capsys.readouterr().out) == "None."
 
 
 def test_missing_page_needs_an_export(weekly, capsys):
@@ -99,6 +122,7 @@ def test_prompt_and_skill_avoid_scanner_phrases():
 def test_prompt_handles_both_statuses():
     text = PROMPT.read_text(encoding="utf-8")
     assert "`STATUS: READY`" in text and "`STATUS: EXPORT_NEEDED`" in text
+    assert '"Posts to report"' in text
 
 
 def test_skill_lists_every_topic_and_hook():

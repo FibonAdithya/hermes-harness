@@ -7,7 +7,6 @@ import re
 import warnings
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
-from zipfile import BadZipFile
 
 SHEETS = ("DISCOVERY", "ENGAGEMENT", "MOST RECENT POSTS", "TOP POSTS", "FOLLOWERS", "AUDIENCE DEMOGRAPHICS",
           "CONTENT DEMOGRAPHICS")
@@ -22,6 +21,7 @@ _SHOWN_MAX = 40  # the reason becomes a todo detail, which has a length limit
 _POST_ID = re.compile(r"(?:share|activity|ugcPost)[-:](\d{10,})")
 _DATE = re.compile(r"(\d{1,2})/(\d{1,2})/(\d{4})")
 _NUMBER = re.compile(r"\d+|\d{1,3}(?:,\d{3})+", re.ASCII)
+_PERCENT = re.compile(r"(?:< ?)?\d+%", re.ASCII)
 _EPOCH = datetime(1970, 1, 1, tzinfo=timezone.utc)
 
 
@@ -73,7 +73,6 @@ def _date(sheet: str, text: str) -> str:
 def _read(path: Path) -> dict[str, list[list[str]]]:
     """Sheet name to rows of stripped strings; blank cells are ""."""
     import openpyxl  # imported here: only the laptop has it
-    from openpyxl.utils.exceptions import InvalidFileException
 
     try:
         with warnings.catch_warnings():
@@ -81,7 +80,7 @@ def _read(path: Path) -> dict[str, list[list[str]]]:
             book = openpyxl.load_workbook(path, data_only=True)
         return {ws.title: [["" if c is None else str(c).strip() for c in row]
                            for row in ws.iter_rows(values_only=True)] for ws in book.worksheets}
-    except (BadZipFile, InvalidFileException, KeyError, ValueError, OSError):
+    except Exception:  # openpyxl raises many types; one that escaped would stop every hourly run
         raise ExportError("not a readable xlsx file") from None
 
 
@@ -109,6 +108,8 @@ def _posts(rows: list[list[str]]) -> list[dict]:
     columns = (URL, PUBLISHED, "Post type", "Impressions", in_net, out_net, *_FIGURES.values())
     out = []
     for r in _table(sheet, rows, columns):
+        if not r["Post type"]:
+            raise ExportError(f"{sheet}: blank Post type")
         out.append({"id": post_id(r[URL]), "url": r[URL], "published": _date(sheet, r[PUBLISHED]),
                     "type": r["Post type"], "impressions": _number(sheet, r["Impressions"]),
                     "in_network": r[in_net] or None, "out_of_network": r[out_net] or None,
@@ -146,7 +147,11 @@ def _top(rows: list[list[str]]) -> list[dict]:
 
 def _demographics(sheet: str, rows: list[list[str]]) -> list[list[str]]:
     columns = ("Top Demographics", "Value", "Percentage")
-    return [[r[c] for c in columns] for r in _table(sheet, rows, columns)]
+    out = [[r[c] for c in columns] for r in _table(sheet, rows, columns)]
+    for *_, pct in out:
+        if not _PERCENT.fullmatch(pct):
+            raise ExportError(f"{sheet}: bad percentage {_shown(pct)}")
+    return out
 
 
 def parse_export(path: Path, sha256: str) -> dict:
