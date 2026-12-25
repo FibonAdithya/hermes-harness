@@ -1,0 +1,10 @@
+[Unit]
+Description=Look for new LinkedIn analytics exports hourly
+
+[Timer]
+OnCalendar=hourly
+RandomizedDelaySec=5min
+Persistent=true
+
+[Install]
+WantedBy=timers.target

@@ -358,9 +358,39 @@ def _add_repos(sub) -> None:
     p.set_defaults(func=_cmd_repos)
 
 
+def _cmd_linkedin(args, cfg) -> int:
+    import secrets
+    from datetime import datetime, timezone
+
+    from . import linkedincmd, todocmds
+
+    run, sleep = subprocess.run, time.sleep
+    now = datetime.now(timezone.utc)
+
+    def add_todo(title: str, details: list[str]) -> str:
+        return todocmds.cmd_add(cfg, todocmds.tree_for(cfg, run), title, details, "hermes-harness", [], Path.cwd(),
+                                today=now.date(), new_id=lambda: secrets.token_hex(3), sleep=sleep, run=run)
+
+    return linkedincmd.run_ingest(
+        cfg, tree=todocmds.tree_for(cfg, run), downloads=Path(args.downloads).expanduser(), now=now,
+        dry_run=args.dry_run, retry_rejected=args.retry_rejected, add_todo=add_todo,
+        out=sys.stdout, err=sys.stderr, sleep=sleep)
+
+
+def _add_linkedin(sub) -> None:
+    p = sub.add_parser("linkedin", help="LinkedIn post analytics")
+    p.set_defaults(func=_cmd_linkedin)
+    lsub = p.add_subparsers(dest="linkedin_cmd", required=True)
+    i = lsub.add_parser("ingest", help="load new analytics exports from the downloads folder into the wiki")
+    i.add_argument("--downloads", default="~/Downloads", help="folder to read; never changed")
+    i.add_argument("--dry-run", action="store_true", help="print the page; write nothing")
+    i.add_argument("--retry-rejected", action="store_true", help="read rejected files again, after a parser fix")
+    i.add_argument("--config", default=argparse.SUPPRESS, help="config file path")
+
+
 _COMMANDS = [_add_mcp, _add_export_public, _add_worklist, _add_session_end, _add_drain, _add_extract_dir,
              _add_install_hook, _add_import_memory, _add_seed, _add_todo, _add_repos,
-             _add_indexes]
+             _add_indexes, _add_linkedin]
 
 
 def build_parser() -> argparse.ArgumentParser:
