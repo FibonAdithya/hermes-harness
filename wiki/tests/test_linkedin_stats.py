@@ -103,6 +103,10 @@ def test_baseline_metric_needs_five_known_values():
     base = usual(posts[0], posts)
     assert base.medians["followers_gained"] is None
     assert base.medians["impressions"] == 30
+    snapshot = snap(after(60), [fig(DAY + timedelta(days=i), followers_gained=None if i == 0 else 2)
+                                for i in range(6)])
+    posts = build_posts([snapshot])
+    assert usual(posts[0], posts).medians["followers_gained"] is None  # 4 known of 5
 
 
 def test_baseline_ignores_reposts_newer_posts_and_unsettled():
