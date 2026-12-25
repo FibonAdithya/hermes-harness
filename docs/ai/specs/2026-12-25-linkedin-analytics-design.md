@@ -1,6 +1,6 @@
 # LinkedIn post analytics: design
 
-Date: 2026-12-25. Status: draft, waiting for the owner's approval.
+Date: 2026-12-25. Status: approved by the owner 2026-12-25.
 
 This repository is public. Post figures, follower counts, the owner's name and post text go only
 in the private wiki. Test fixtures are synthetic.
