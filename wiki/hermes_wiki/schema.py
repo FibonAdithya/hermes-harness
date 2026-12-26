@@ -12,6 +12,7 @@ PRIVATE_TYPES = {"person"}
 PRIVATE_TAGS = {"finance", "investing", "health", "people"}
 PAGE_KEYS = {"type", "tags", "repos", "updated", "review_by", "summary"}  # any other key makes a page private
 INFRA_PAGES = {"index", "CONVENTIONS", "TAGS"}
+LINKEDIN_PAGES = frozenset({"linkedin/performance", "linkedin/post-notes"})  # the curator never gets work on them
 SUMMARY_MAX = 300
 PAGE_WORD_CAP = 1500
 NOTE_WORD_CAP = 300

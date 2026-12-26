@@ -20,7 +20,7 @@ claude_bin="$(command -v claude || true)"
 if [ -z "$gh_bin" ]; then echo "install-laptop: gh not found on PATH (needed to clone and publish notes)" >&2; exit 1; fi
 if [ -z "$claude_bin" ]; then echo "install-laptop: claude not found on PATH (needed for the MCP server and extractor)" >&2; exit 1; fi
 
-(cd "$here" && "$uv" sync --no-dev -q)
+(cd "$here" && "$uv" sync --no-dev --extra linkedin -q)
 mkdir -p "$bin_dir"
 ln -sfn "$here/.venv/bin/hermes-wiki" "$bin_dir/hermes-wiki"
 
@@ -66,7 +66,9 @@ fi
 unit_dir="$HOME/.config/systemd/user"
 mkdir -p "$unit_dir"
 cp "$here/units/hermes-wiki-repos.service" "$here/units/hermes-wiki-repos.timer" "$unit_dir/"
+cp "$here/units/hermes-wiki-linkedin.service" "$here/units/hermes-wiki-linkedin.timer" "$unit_dir/"
 systemctl --user daemon-reload || echo "install-laptop: daemon-reload failed; run it after login" >&2
 
 echo "next: hermes-wiki import-claude-memory --projects ~/.claude/projects --dry-run"
 echo "repo registry: dry run, then turn on the timer during rollout (runbooks/wiki.md, Repo registry)"
+echo "LinkedIn analytics: dry run, then turn on the timer during rollout (runbooks/content.md, LinkedIn analytics)"

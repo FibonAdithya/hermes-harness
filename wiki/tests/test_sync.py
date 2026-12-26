@@ -446,3 +446,74 @@ def test_forged_subindex_is_not_pushed_when_generation_fails(indexed, env):
     files = git(origin, env, "ls-tree", "--name-only", "main", "indexes/").splitlines()
     assert "indexes/index-forged.md" not in files and "indexes/index-staged.md" not in files
     # catches: dropping the removal of matching files that HEAD lacks
+
+
+GENERATED_LINKEDIN = ["linkedin/snapshots-2026.jsonl", "linkedin/performance.md"]
+
+
+def _with_linkedin(repos, env, relpath, text="from ingest\n"):
+    origin, droplet, outside = repos
+    outside_push(outside, env, relpath, text)
+    git(droplet, env, "pull", "-q", "origin", "main")
+    return origin, droplet, outside
+
+
+@pytest.mark.parametrize("relpath", GENERATED_LINKEDIN)
+def test_local_linkedin_edit_is_discarded(repos, env, relpath):
+    origin, droplet, _ = _with_linkedin(repos, env, relpath)
+    (droplet / relpath).write_text("edited on the droplet\n")
+    r = run(droplet, env)
+    assert r.returncode == 0, r.stderr
+    assert git(origin, env, "show", f"main:{relpath}") == "from ingest"
+    assert (droplet / relpath).read_text() == "from ingest\n"
+    assert f"discarded local edit to {relpath}" in r.stderr
+
+
+@pytest.mark.parametrize("relpath", GENERATED_LINKEDIN)
+def test_local_linkedin_deletion_is_undone(repos, env, relpath):
+    origin, droplet, _ = _with_linkedin(repos, env, relpath)
+    (droplet / relpath).unlink()
+    r = run(droplet, env)
+    assert r.returncode == 0, r.stderr
+    assert git(origin, env, "show", f"main:{relpath}") == "from ingest"
+
+
+def test_local_linkedin_deletion_that_is_staged_is_undone(repos, env):
+    origin, droplet, _ = _with_linkedin(repos, env, "linkedin/performance.md")
+    git(droplet, env, "rm", "-q", "linkedin/performance.md")  # now in HEAD only
+    r = run(droplet, env)
+    assert r.returncode == 0, r.stderr
+    assert git(origin, env, "show", "main:linkedin/performance.md") == "from ingest"
+
+
+@pytest.mark.parametrize("relpath", GENERATED_LINKEDIN)
+def test_local_linkedin_file_not_in_head_is_removed(repos, env, relpath):
+    origin, droplet, _ = repos
+    (droplet / "linkedin").mkdir()
+    (droplet / relpath).write_text("made on the droplet\n")
+    r = run(droplet, env)
+    assert r.returncode == 0, r.stderr
+    assert not (droplet / relpath).exists()
+    assert relpath not in git(origin, env, "ls-tree", "-r", "--name-only", "main").splitlines()
+    assert f"removed local {relpath}; only hermes-wiki linkedin writes it" in r.stderr
+
+
+@pytest.mark.parametrize("relpath", GENERATED_LINKEDIN)
+def test_local_linkedin_edit_does_not_conflict_with_an_ingest(repos, env, relpath):
+    origin, droplet, outside = _with_linkedin(repos, env, relpath)
+    outside_push(outside, env, relpath, "second ingest\n")
+    (droplet / relpath).write_text("edited on the droplet\n")
+    r = run(droplet, env)
+    assert r.returncode == 0, r.stderr
+    assert git(origin, env, "show", f"main:{relpath}") == "second ingest"
+    assert (droplet / relpath).read_text() == "second ingest\n"
+
+
+@pytest.mark.parametrize("relpath", ["linkedin/post-notes.md", "linkedin/snapshots-notes.md",
+                                     "linkedin/snapshots-notes.jsonl"])
+def test_other_linkedin_files_are_pushed(repos, env, relpath):
+    origin, droplet, _ = _with_linkedin(repos, env, relpath)
+    (droplet / relpath).write_text("edited on the droplet\n")
+    r = run(droplet, env)
+    assert r.returncode == 0, r.stderr
+    assert git(origin, env, "show", f"main:{relpath}") == "edited on the droplet"

@@ -109,6 +109,7 @@ class DryTree:
         current = self.head(self._paths)[0]
         if current != base:
             raise Conflict()
-        self.dir.mkdir(parents=True, exist_ok=True)
         for p, c in files.items():
-            (self.dir / p).write_text(c, encoding="utf-8")
+            target = self.dir / p
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_text(c, encoding="utf-8")

@@ -637,3 +637,11 @@ def test_prompt_keeps_curator_out_of_agent_follow_ups():  # catches a curator-wr
     text = " ".join(PROMPT.read_text(encoding="utf-8").split())
     assert ("Never edit, move, split, trim or file anything into the `## Agent follow-ups` section of `todos.md`; "
             "todo items live in agent-todos.jsonl and are changed only by the commands and the nightly job.") in text
+
+
+def test_curator_prompt_protects_linkedin():
+    lines = PROMPT.read_text(encoding="utf-8").splitlines()
+    rule = "- Never edit, merge, split, move or delete anything under `linkedin/`."
+    assert rule in lines
+    assert lines.index("## Gardening") < lines.index(rule) < next(
+        i for i, ln in enumerate(lines) if ln.startswith("- **backfill**"))

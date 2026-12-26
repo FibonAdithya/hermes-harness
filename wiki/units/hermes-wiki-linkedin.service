@@ -1,0 +1,7 @@
+[Unit]
+Description=Load new LinkedIn analytics exports into the hermes wiki
+
+[Service]
+Type=oneshot
+# no restart on failure: the next hourly run is the retry
+ExecStart=%h/.local/bin/hermes-wiki linkedin ingest
